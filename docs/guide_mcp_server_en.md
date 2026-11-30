@@ -134,7 +134,8 @@ mcp dev tools/mcp_server.py
 | `get_request_debug_summary` | Per-route summary of slow requests (500 ms+ by default) and server errors (5xx) (`hours` default 24, 0 = everything kept / `top` default 20). Records only exist while the server `.env` has `DEBUG_REQUEST_LOG=true`. A `cpu_share` near 1 means the request itself is heavy; a low share with high contention means it was waiting behind other requests |
 | `get_version` | Running BookOasis version (from the VERSION file: dashboard version, state, and component versions such as migrator/extensions/API/DBMS) |
 | `run_readonly_query` | Run raw read-only (SELECT/WITH/EXPLAIN/PRAGMA) SQL against the library DB |
-| `read_logs` | Tail the last N lines of a server log under `logs/` (with an optional search filter) |
+| `read_logs` | Tail the last N lines of a server log under `logs/` (with an optional search filter). The viewer diagnostic log is `log_name="client_diag.log"` (the newest lines, up to 200,000 chars) |
+| `client_diag_status` | Viewer diagnostic log switch: on or off, time left, file location |
 | `call_api` | Call an existing GET REST API endpoint (`docs/api_endpoints.md`) directly |
 
 ### Write (Tier A — low risk, off by default)
@@ -143,6 +144,7 @@ mcp dev tools/mcp_server.py
 | :--- | :--- |
 | `update_book_metadata` | Partially update a series' genre/tags/author/publisher/summary/link etc. (fields you omit keep their current value). Rejects `<`/`>` characters and any link that isn't `http(s)://` (see "Input validation" below) |
 | `bulk_set_favorite` | Bulk add/remove favorite status for a list of book ids (max 500 per call) |
+| `set_client_diag` | Turns the viewer diagnostic log on for `hours` = 1 / 24 / 168 (7 days), or off with 0. It turns itself off when the time runs out |
 
 ### Write (Tier B — bulk operations, propose-only, never executes immediately)
 

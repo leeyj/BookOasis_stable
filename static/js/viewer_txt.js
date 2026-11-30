@@ -109,6 +109,8 @@ import { renderEpubTocPanel, jumpToTxtTocChapter, highlightEpubTocChapter } from
 import { loadAnnotationsForBook, clearAnnotationState } from './viewer/annotation_state.js';
 import { applyAnnotationsToAllRenderedChunks } from './viewer/annotation_render.js';
 import { initAnnotationSelectionUI } from './viewer/annotation_ui.js';
+import { remoteLog, refreshDiagState, isDiagKnownOff } from './remote_log.js';
+import { txtDiagSnapshot } from './viewer/diag_snapshot.js';
 
 import {
   clearEpubChapterRetryState,
@@ -145,6 +147,46 @@ function hydrateEpubChapterWindow(centerIdx, radius = 10) {
 
 function retryVisibleEpubPlaceholders(maxCount = 8) {
   retryVisibleEpubPlaceholdersExt(txtChunks, maxCount);
+}
+
+// ---- Viewer diagnostic log (3.2.3): layout numbers only, sent while an admin has the switch on ----
+let txtDiagOpenId = null;   // per-open random id (never derived from the book id)
+let txtDiagInResize = false; // one resize = one snapshot, so the applyTxtSettings hook stays quiet inside it
+
+function isTxtViewerOpen() {
+  const modal = document.getElementById('media-viewer-modal');
+  const pane = document.getElementById('txt-viewer-container');
+  return !!(modal && modal.style.display !== 'none' && pane && pane.style.display !== 'none');
+}
+
+function emitTxtDiag(event) {
+  if (isDiagKnownOff()) return;
+  try {
+    const wrapper = document.getElementById('txt-scroll-wrapper');
+    const contentArea = document.getElementById('txt-content-area');
+    if (!wrapper || !contentArea) return;
+    remoteLog('txt-diag', txtDiagSnapshot(event, {
+      win: window,
+      doc: document,
+      wrapper,
+      contentArea,
+      storage: localStorage,
+      fmt: state.currentViewerFormat,
+      chunkIdx: currentChunkIdx,
+      chunkCount: txtChunks.length,
+      open: txtDiagOpenId,
+      advanceWidth: getTxtPageAdvanceWidth(wrapper),
+      settings: getViewerSettings(),
+    }), { dedupe: true, dedupeIgnore: ['ev'] });
+  } catch (e) {
+    // diagnostics must never affect reading
+  }
+}
+
+if (typeof document !== 'undefined' && document.fonts && document.fonts.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => {
+    if (isTxtViewerOpen()) requestAnimationFrame(() => emitTxtDiag('fonts-loaded'));
+  });
 }
 
 // ---- 페이지 모드 위치 앵커: 앱을 내렸다 올려도 보던 페이지 유지 (2026-10-02, iPad 2~3페이지 밀림 신고) ----
@@ -308,7 +350,7 @@ function setupTxtViewerRuntimeListeners() {
           txtPageSnapInProgress = true;
           snapTxtPageScrollLeft(scrollWrapper);
           txtPageSnapInProgress = false;
-          logActiveViewportText();
+          logActiveViewportText('swipe');
           saveDetailPosition();
         }, 90);
         return;
@@ -389,7 +431,7 @@ function setupTxtViewerRuntimeListeners() {
       // Debounce heavy operations (logActiveViewportText, saveDetailPosition, fine-grained progress)
       clearTimeout(scrollDebounceTimeout);
       scrollDebounceTimeout = setTimeout(() => {
-        logActiveViewportText();
+        logActiveViewportText('scroll');
         saveDetailPosition();
         if (isEpubMode) {
           const targetChunk = contentArea.querySelector(`.txt-scroll-chunk[data-idx="${currentChunkIdx}"]`);
@@ -428,6 +470,14 @@ function setupTxtViewerRuntimeListeners() {
 
   let lastWindowWidth = window.innerWidth;
   const handleResize = () => {
+    txtDiagInResize = true;
+    try {
+      handleResizeInner();
+    } finally {
+      txtDiagInResize = false;
+    }
+  };
+  const handleResizeInner = () => {
     const wrapper = document.getElementById('txt-scroll-wrapper');
     if (!wrapper) return;
     const mode = localStorage.getItem('viewer_scroll_mode') || 'page';
@@ -466,7 +516,7 @@ function setupTxtViewerRuntimeListeners() {
       }
       snapTxtPageScrollLeft(wrapper);
       txtHeldLayoutKey = txtLayoutKey();
-      logActiveViewportText();
+      logActiveViewportText('resize');
     } else {
       // In scroll mode, mobile address bar toggles change height only. Skip DOM re-render if width hasn't changed.
       if (!widthChanged) return;
@@ -479,7 +529,7 @@ function setupTxtViewerRuntimeListeners() {
       if (afterHeight > 0) {
         wrapper.scrollTop = afterHeight * ratio;
       }
-      logActiveViewportText();
+      logActiveViewportText('resize');
     }
   };
 
@@ -506,6 +556,11 @@ export function initTxtViewer(bookId, initialPageIdx = 0) {
   if (!pane || !contentArea) return;
   pane.style.display = 'block';
   epubChapterRetryState.clear();
+  txtDiagOpenId = Math.random().toString(36).slice(2, 8);
+  refreshDiagState().then(() => emitTxtDiag('open'));
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => requestAnimationFrame(() => emitTxtDiag('fonts-ready')));
+  }
 
   loadAnnotationsForBook(bookId, state.currentLibraryType).then(() => {
     const contentArea = document.getElementById('txt-content-area');
@@ -813,6 +868,7 @@ function renderCurrentChunk(initMode = false, onSettled) {
       if (remaining <= 0) {
         settled = true;
         applyTxtTwoPageTrailingSpacer(scrollWrapper, contentArea);
+        emitTxtDiag('render-images');
         if (typeof onSettled === 'function') onSettled();
       }
     };
@@ -843,6 +899,7 @@ function renderCurrentChunk(initMode = false, onSettled) {
   updateTxtSeekBar();
   syncActiveEpubToc();
   saveProgress(state.activeBookId, currentChunkIdx, txtChunks.length);
+  requestAnimationFrame(() => emitTxtDiag('render'));
 }
 
 function applyDynamicParagraphStyles() {
@@ -911,7 +968,8 @@ function persistTxtProgressSnapshot() {
 
 import { getViewerSettings } from './viewer_settings.js';
 
-export function logActiveViewportText() {
+export function logActiveViewportText(event = 'turn') {
+  emitTxtDiag(event);
   try {
     const anchor = getTxtAnchorInfo();
     if (anchor && anchor.anchorText) {
@@ -1144,6 +1202,9 @@ export function applyTxtSettings(options = {}) {
         snapTxtPageScrollLeft(scrollWrapper);
       }
     }));
+  }
+  if (!txtDiagInResize && !isDiagKnownOff()) {
+    setTimeout(() => emitTxtDiag('settings'), 300); // after the core's double-rAF relayout
   }
 }
 

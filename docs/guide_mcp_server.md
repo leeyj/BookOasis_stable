@@ -134,7 +134,8 @@ mcp dev tools/mcp_server.py
 | `get_request_debug_summary` | 느린 요청(기본 500ms 이상)·서버 오류(5xx) 기록을 경로별로 요약 (`hours` 기본 24, 0이면 전체 / `top` 기본 20). 서버 `.env`에 `DEBUG_REQUEST_LOG=true`일 때만 기록이 쌓임. `cpu_share`가 1에 가까우면 그 요청 자체가 무겁고, 낮은데 겹침(contention)이 많으면 다른 요청에 밀린 것 |
 | `get_version` | 실행 중인 BookOasis 버전(VERSION 파일 기준) 조회 |
 | `run_readonly_query` | 서재 DB에 읽기 전용(SELECT/WITH/EXPLAIN/PRAGMA/SHOW/DESCRIBE) SQL을 직접 실행 |
-| `read_logs` | `logs/` 폴더의 서버 로그를 끝에서부터 최근 N줄 조회 (검색어 필터 지원) |
+| `read_logs` | `logs/` 폴더의 서버 로그를 끝에서부터 최근 N줄 조회 (검색어 필터 지원). 뷰어 진단 로그는 `log_name="client_diag.log"`(응답은 최근 줄 위주로 20만 자까지) |
+| `client_diag_status` | 뷰어 진단 로그 스위치 상태(켜짐 여부, 남은 시간, 파일 위치) |
 | `call_api` | 기존 GET REST API(`docs/api_endpoints.md`)를 그대로 호출 |
 
 ### 쓰기 (Tier A — 저위험, 기본 비활성화)
@@ -143,6 +144,7 @@ mcp dev tools/mcp_server.py
 | :--- | :--- |
 | `update_book_metadata` | 시리즈의 장르/태그/작가/출판사/요약/링크 등을 부분 수정 (전달하지 않은 필드는 유지). `<`/`>` 문자와 `http(s)://`가 아닌 링크는 거부됩니다(§입력 검증 참고) |
 | `bulk_set_favorite` | 도서 id 목록에 대한 즐겨찾기 일괄 등록/해제 (1회 최대 500건) |
+| `set_client_diag` | 뷰어 진단 로그를 `hours` = 1 / 24 / 168(7일) 동안 켜기, 0이면 끄기. 시간이 지나면 저절로 꺼짐 |
 
 ### 쓰기 (Tier B — 대량 작업, 즉시 실행하지 않고 제안만 생성)
 

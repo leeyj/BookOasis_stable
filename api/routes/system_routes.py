@@ -502,14 +502,57 @@ def get_about_info():
 @system_bp.route('/api/client-log', methods=['POST'])
 @login_required
 def client_log():
-    """모바일 등 원격 디버깅용 - USB 연결 없이 클라이언트 콘솔 로그를 서버 로그 파일에 기록합니다."""
+    """Viewer diagnostic log (utils/client_diag_log.py). Writes to logs/client_diag.log only while
+    an admin has the switch on; otherwise 204 and nothing is written.
+    Body: {tag, message} or {lines: [{tag, message}, ...]} (at most 20 lines)."""
+    from utils import client_diag_log
     try:
-        data = request.get_json(silent=True) or {}
-        tag = str(data.get('tag', 'client'))[:100]
-        message = str(data.get('message', ''))[:4000]
+        if not client_diag_log.is_enabled():
+            return '', 204
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return '', 204
+        lines = data.get('lines')
+        if isinstance(lines, list):
+            items = [x for x in lines[:20] if isinstance(x, dict)]
+        else:
+            items = [data]
         user_id = session.get('user_id', 'unknown')
-        print(f"[CLIENT-LOG:{tag}] (user={user_id}) {message}")
-        return jsonify({'success': True})
+        written = 0
+        for item in items:
+            if client_diag_log.write(user_id, item.get('tag', 'client'), item.get('message', '')):
+                written += 1
+        return jsonify({'success': True, 'written': written})
+    except Exception as e:
+        return error_response(e)
+
+
+@system_bp.route('/api/client-log/state', methods=['GET'])
+@login_required
+def client_log_state():
+    """Whether viewers should send diagnostic snapshots (server clock, so client clock skew does not matter)."""
+    from utils import client_diag_log
+    st = client_diag_log.state()
+    return jsonify({'success': True, 'enabled': st['enabled'], 'remaining_sec': st['remaining_sec']})
+
+
+@system_bp.route('/api/admin/client-diag', methods=['GET', 'POST'])
+@admin_required
+def admin_client_diag():
+    """Admin switch for the viewer diagnostic log. POST {hours: 1|24|168} turns it on, {off: true} turns it off."""
+    from utils import client_diag_log
+    try:
+        if request.method == 'GET':
+            return jsonify({'success': True, **client_diag_log.state(force=True)})
+        data = request.get_json(silent=True) or {}
+        if data.get('off'):
+            st = client_diag_log.disable()
+        else:
+            try:
+                st = client_diag_log.enable(data.get('hours', 24))
+            except ValueError as ve:
+                return jsonify({'success': False, 'error': str(ve)}), 400
+        return jsonify({'success': True, **st})
     except Exception as e:
         return error_response(e)
 

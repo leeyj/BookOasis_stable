@@ -616,11 +616,15 @@ class AudiobookRepository:
 
     @staticmethod
     def get_folder_rows(library_id):
-        """스캐너용: 카테고리의 오디오북 폴더 목록과 삭제(숨김) 여부."""
+        """스캐너용: 카테고리의 오디오북 폴더 목록, 삭제(숨김) 여부, 포스터·음악 외부 조회 커버(건너뛴 폴더 표지 채우기)."""
         conn = database.get_connection('audiobook')
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT id, folder_path, COALESCE(is_deleted, 0) AS is_deleted FROM audiobooks WHERE library_id = ?", (library_id,))
+            cursor.execute(
+                "SELECT a.id, a.folder_path, COALESCE(a.is_deleted, 0) AS is_deleted, a.poster, "
+                "CASE WHEN m.status = 'found' THEN m.cover_url END AS lookup_cover_url "
+                "FROM audiobooks a LEFT JOIN audiobook_music_lookups m ON m.audiobook_id = a.id "
+                "WHERE a.library_id = ?", (library_id,))
             return [dict(r) for r in cursor.fetchall() if r and r['folder_path']]
         finally:
             conn.close()

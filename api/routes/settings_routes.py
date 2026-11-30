@@ -150,10 +150,14 @@ def update_system_setting():
     if len(key) > MAX_SETTING_KEY_LENGTH:
         return jsonify({'success': False, 'error': f'설정 키 길이는 최대 {MAX_SETTING_KEY_LENGTH}자까지 허용됩니다.'}), 400
 
+    if key == 'CLIENT_DIAG_UNTIL':
+        # Only /api/admin/client-diag and the MCP tool set it (they limit the duration to 1h/24h/7d).
+        return jsonify({'success': False, 'error': 'CLIENT_DIAG_UNTIL is set from the viewer diagnostic log switch.'}), 400
+
     max_value_len = SETTING_VALUE_LIMITS.get(key, MAX_SETTING_VALUE_DEFAULT_LENGTH)
     if len(value) > max_value_len:
         return jsonify({'success': False, 'error': f'설정 값 길이는 최대 {max_value_len}자까지 허용됩니다. ({key})'}), 400
-    
+
     if key == 'DB_POOL_SIZE':
         try:
             val = int(value)

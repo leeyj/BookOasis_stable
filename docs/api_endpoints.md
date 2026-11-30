@@ -1404,6 +1404,23 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 * **요청 본문(JSON)**: `{"type": "general", "book_id": 2, "where": "viewer", "message": "Failed to load image", "format": "zip"}`
 * **응답**: `{"success": true, "book_id": 2, "title": "..."}` · 볼 수 없는 도서 404
 
+### `[POST]` `/api/client-log`
+* **설명**: 뷰어 진단 로그(3.2.3). 관리자가 켜 둔 동안만 `logs/client_diag.log`에 한 줄씩 쓴다. 꺼져 있으면 `204`, 아무것도 쓰지 않는다.
+* **권한**: 로그인 사용자 — 사용자당 분당 240줄(넘으면 버리고 다음 창에 `dropped=N` 한 줄)
+* **요청 본문(JSON)**: `{"tag": "txt-diag", "message": "{...}"}` 또는 `{"lines": [{"tag": "...", "message": "..."}]}`(최대 20줄). 줄바꿈은 공백으로, 메시지는 4000자까지
+* **응답**: `{"success": true, "written": 2}` · 꺼짐 `204`
+
+### `[GET]` `/api/client-log/state`
+* **설명**: 뷰어가 진단 값을 보내야 하는지. 서버 시계 기준 남은 시간을 준다.
+* **권한**: 로그인 사용자
+* **응답**: `{"success": true, "enabled": true, "remaining_sec": 3540}`
+
+### `[GET]` / `[POST]` `/api/admin/client-diag`
+* **설명**: 뷰어 진단 로그 스위치. 설정 키 `CLIENT_DIAG_UNTIL`(만료 시각)은 이 경로와 MCP `set_client_diag`로만 바꾼다(`/api/media/settings`는 `400`).
+* **권한**: 관리자
+* **요청 본문(JSON, POST)**: `{"hours": 1 | 24 | 168}` 켜기, `{"off": true}` 끄기. 그 밖의 시간은 `400`
+* **응답**: `{"success": true, "enabled": true, "until": 1795000000, "remaining_sec": 86400, "file": "logs/client_diag.log"}`
+
 ---
 
 ## 📖 11. 뷰어 스트리밍 & 보조 API (`stream` / `library`)

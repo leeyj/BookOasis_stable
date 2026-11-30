@@ -243,10 +243,10 @@ class VideoRepository:
 
     @staticmethod
     def get_folder_rows(library_id):
-        """스캐너용: 카테고리의 강좌 폴더 목록과 삭제(숨김) 여부."""
+        """스캐너용: 카테고리의 강좌 폴더 목록, 삭제(숨김) 여부, 포스터(건너뛴 강좌 표지 채우기)."""
         with database.connection('video') as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT id, folder_path, COALESCE(is_deleted, 0) AS is_deleted FROM videos WHERE library_id = ?", (library_id,))
+            cursor.execute("SELECT id, folder_path, COALESCE(is_deleted, 0) AS is_deleted, poster FROM videos WHERE library_id = ?", (library_id,))
             rows = cursor.fetchall()
         return [dict(r) for r in rows if r and r['folder_path']]
 

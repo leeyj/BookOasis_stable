@@ -617,15 +617,17 @@ class ScannerQueueRepository:
         except Exception:
             pass
 
-        try:
-            with database.connection('adult') as conn_adult:
-                cursor_adult = conn_adult.cursor()
-                cursor_adult.execute("SELECT id, name FROM libraries")
-                for r in cursor_adult.fetchall():
-                    lib_names[f"adult_{r['id']}"] = r['name']
-                conn_adult.close()
-        except Exception:
-            pass
+        # Every DB the scheduler scans; audiobook/video were missing and showed as "카테고리 #N".
+        for other_db in ('adult', 'audiobook', 'video'):
+            try:
+                with database.connection(other_db) as conn_other:
+                    cursor_other = conn_other.cursor()
+                    cursor_other.execute("SELECT id, name FROM libraries")
+                    for r in cursor_other.fetchall():
+                        lib_names[f"{other_db}_{r['id']}"] = r['name']
+                    conn_other.close()
+            except Exception:
+                pass
 
         try:
             cursor_gen.execute(

@@ -66,7 +66,7 @@ export function prevTxtPageAction(ctx) {
       scrollWrapper.scrollTo({ left: targetScrollLeft, behavior: 'auto' });
       setTimeout(() => {
         ctx.snapTxtPageScrollLeft(scrollWrapper);
-        ctx.logActiveViewportText();
+        ctx.logActiveViewportText('prev');
         ctx.saveDetailPosition();
         ctx.setTxtPageSnapInProgress(false);
       }, 150);
@@ -86,14 +86,14 @@ export function prevTxtPageAction(ctx) {
 
       setTimeout(() => {
         scrollWrapper.style.scrollBehavior = '';
-        ctx.logActiveViewportText();
+        ctx.logActiveViewportText('prev');
         ctx.saveDetailPosition();
       }, 80);
     }
   } else {
     scrollWrapper.scrollBy({ top: -scrollWrapper.clientHeight * 0.9, behavior: 'smooth' });
     setTimeout(() => {
-      ctx.logActiveViewportText();
+      ctx.logActiveViewportText('prev');
       ctx.saveDetailPosition();
     }, 350);
   }
@@ -151,7 +151,7 @@ export function nextTxtPageAction(ctx) {
       scrollWrapper.scrollTo({ left: targetScrollLeft, behavior: 'auto' });
       setTimeout(() => {
         ctx.snapTxtPageScrollLeft(scrollWrapper);
-        ctx.logActiveViewportText();
+        ctx.logActiveViewportText('next');
         ctx.saveDetailPosition();
         ctx.setTxtPageSnapInProgress(false);
       }, 150);
@@ -173,7 +173,7 @@ export function nextTxtPageAction(ctx) {
 
       setTimeout(() => {
         scrollWrapper.style.scrollBehavior = '';
-        ctx.logActiveViewportText();
+        ctx.logActiveViewportText('next');
         ctx.saveDetailPosition();
       }, 80);
     } else {
@@ -182,7 +182,7 @@ export function nextTxtPageAction(ctx) {
   } else {
     scrollWrapper.scrollBy({ top: scrollWrapper.clientHeight * 0.9, behavior: 'smooth' });
     setTimeout(() => {
-      ctx.logActiveViewportText();
+      ctx.logActiveViewportText('next');
       ctx.saveDetailPosition();
     }, 350);
   }
@@ -257,7 +257,7 @@ export function txtSliderChangeAction(ctx, val) {
         scrollWrapper.scrollLeft = 0;
       }
       ctx.renderCurrentChunk();
-      ctx.logActiveViewportText();
+      ctx.logActiveViewportText('jump');
       ctx.saveDetailPosition();
     }
   }

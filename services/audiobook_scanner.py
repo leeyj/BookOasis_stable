@@ -8,6 +8,7 @@ import time
 from utils.drive_helper import is_remote_path
 
 from utils import media_types as _media_types
+from utils.cover_helper import with_poster_fetch_scope
 AUDIO_EXTENSIONS = _media_types.AUDIO_EXTENSIONS
 
 _MP3_BITRATE_TABLE = {
@@ -603,36 +604,39 @@ def parse_audiobook_folder(folder_path, existing_track_cache=None, remote_fast_p
                 if isinstance(poster_url, str) and poster_url.startswith(('http://', 'https://')):
                     meta['poster'] = poster_url.strip()
 
-    # 커버 포스터 이미지 자동 탐지 (poster.jpg, cover.jpg, folder.jpg 등 ➔ 없으면 *.jpg, *.jpeg, *.png, *.webp 탐지)
-    if not meta['poster'] or not meta['poster'].startswith(('http://', 'https://')):
-        poster_candidates = ['poster.jpg', 'cover.jpg', 'folder.jpg', 'poster.png', 'cover.png', 'folder.png', 'poster.jpeg', 'cover.jpeg', 'folder.jpeg']
-        found_poster = None
-        for cand in poster_candidates:
-            cand_path = os.path.join(folder_path, cand)
-            if os.path.exists(cand_path):
-                found_poster = cand_path
-                break
+    # 표지 우선순위(영상 강좌와 같음, 2026-11-30): 폴더 이미지(poster.jpg, cover.jpg, folder.jpg 등 → 없으면 첫 이미지)
+    # → 메타 파일의 URL(audio.json/metadata.json poster, album.yaml posters) → metadata.json 내장 → (음악) 첫 곡 내장 아트.
+    # 폴더 이미지를 먼저 쓰는 이유: 외부 주소가 죽거나 막혀도 로컬 표지가 그대로 보이고, 사용자가 바꾼 그림이 바로 반영된다.
+    poster_candidates = ['poster.jpg', 'cover.jpg', 'folder.jpg', 'poster.png', 'cover.png', 'folder.png', 'poster.jpeg', 'cover.jpeg', 'folder.jpeg']
+    found_poster = None
+    for cand in poster_candidates:
+        cand_path = os.path.join(folder_path, cand)
+        if os.path.exists(cand_path):
+            found_poster = cand_path
+            break
 
-        # 알려진 이름이 없는 경우 폴더 내 첫 번째 *.jpg / *.jpeg / *.png / *.webp 이미지 파일 탐지
-        if not found_poster and os.path.exists(folder_path):
-            try:
-                for file_name in os.listdir(folder_path):
-                    if file_name.lower().endswith(_media_types.IMAGE_EXTENSIONS):
-                        found_poster = os.path.join(folder_path, file_name)
-                        break
-            except Exception:
-                pass
+    # 알려진 이름이 없는 경우 폴더 내 첫 번째 *.jpg / *.jpeg / *.png / *.webp 이미지 파일 탐지
+    if not found_poster and os.path.exists(folder_path):
+        try:
+            for file_name in os.listdir(folder_path):
+                if file_name.lower().endswith(_media_types.IMAGE_EXTENSIONS):
+                    found_poster = os.path.join(folder_path, file_name)
+                    break
+        except Exception:
+            pass
 
-        if found_poster:
-            meta['poster'] = found_poster
-        elif metadata_has_cover_blob:
-            # 폴더 이미지가 없고 metadata.json에 표지가 내장(image_blobs)돼 있으면 json 경로를 포스터 소스로 둔다
-            # (base64를 DB에 넣지 않고, 커버 캐시가 첫 요청 때 디코딩한다)
-            meta['poster'] = os.path.normpath(metadata_json_path)
-        elif music and not meta['poster'] and not skip_audio_reads:
-            # 폴더 이미지가 없는 음악 앨범: 첫 곡 경로를 포스터 소스로 두면 커버 캐시가 내장 아트를 꺼낸다
-            # (원격은 곡 파일 전체를 받게 되므로 하지 않는다 - album.yaml 포스터 URL 또는 재생 후 채움)
-            meta['poster'] = os.path.normpath(audio_files[0])
+    if found_poster:
+        meta['poster'] = found_poster
+    elif meta['poster'].startswith(('http://', 'https://')):
+        pass  # URL 포스터 - 스캔 때 받아 로컬 캐시로(_cache_poster_for_scan)
+    elif metadata_has_cover_blob:
+        # 폴더 이미지가 없고 metadata.json에 표지가 내장(image_blobs)돼 있으면 json 경로를 포스터 소스로 둔다
+        # (base64를 DB에 넣지 않고, 커버 캐시가 디코딩한다)
+        meta['poster'] = os.path.normpath(metadata_json_path)
+    elif music and not meta['poster'] and not skip_audio_reads:
+        # 폴더 이미지가 없는 음악 앨범: 첫 곡 경로를 포스터 소스로 두면 커버 캐시가 내장 아트를 꺼낸다
+        # (원격은 곡 파일 전체를 받게 되므로 하지 않는다 - album.yaml 포스터 URL 또는 재생 후 채움)
+        meta['poster'] = os.path.normpath(audio_files[0])
 
     # audio.json / metadata.json에 title/author가 누락되었거나 없으면 폴더명 fallback ("저자 - 제목")
     # (음악은 앨범 이름에 ' - '가 흔해 쪼개지 않는다 — 폴더 이름 = 제목, 아티스트는 곡 태그 다수결)
@@ -786,13 +790,42 @@ def parse_audiobook_folder(folder_path, existing_track_cache=None, remote_fast_p
 
 def _touch_if_poster_replaced(repo, row_id, poster, category, library_id):
     """같은 경로의 표지 파일을 덮어쓴 경우(cover.jpg 교체) 경로가 같아 DB는 '변경 없음'이다.
-    캐시가 그 원본보다 오래됐으면 updated_at을 올려 목록·상세 표지 주소(?t=)를 바꾼다(영상 스캐너도 사용)."""
+    캐시가 그 원본보다 오래됐으면 낡은 캐시를 지우고(화면 요청은 원본을 다시 보지 않음) updated_at을 올려
+    목록·상세 표지 주소(?t=)를 바꾼다(영상 스캐너도 사용)."""
     try:
-        from utils.cover_helper import poster_cache_outdated
-        if row_id and poster_cache_outdated(poster, category, library_id):
+        from utils.cover_helper import drop_outdated_poster_cache
+        if row_id and drop_outdated_poster_cache(poster, category, library_id):
             repo.touch_updated_at(row_id)
     except Exception as e:
         print(f"[CoverRefresh] poster change check failed ({poster}): {e}")
+
+
+def _fill_skipped_poster(repo, row, category, library_id, log_prefix):
+    """일반 스캔이 건너뛰는(등록·변경 없음) 항목도 표지 캐시가 없으면 한 번 만든다. 화면 요청은 URL을 받지 않으므로
+    (2026-11-30) 업그레이드 전에 등록된 URL 포스터와 처음 보기 전인 영상 폴더 이미지는 여기서 채워진다.
+    캐시가 있으면 로컬 파일 확인뿐. 새로 만들면 updated_at을 올려 브라우저에 남은 기본 그림 주소(?t=)를 바꾼다."""
+    from utils.cover_helper import fill_missing_poster_cache
+    made = False
+    # 음악 외부 조회(플러그인) 커버는 포스터 캐시가 없을 때 화면이 대신 쓰는 것이라 함께 채운다
+    for source in (row.get('poster'), row.get('lookup_cover_url')):
+        if not source:
+            continue
+        try:
+            state = fill_missing_poster_cache(source, category, library_id)
+        except Exception as e:
+            print(f"[{log_prefix}][POSTER_FILL] failed id={row.get('id')}: {e}")
+            continue
+        if state in ('made', 'failed'):
+            print(f"[{log_prefix}][POSTER_FILL] id={row.get('id')} state={state} source={source}")
+        made = made or state == 'made'
+        if state in ('made', 'kept'):
+            break  # 포스터 표지가 있으면 외부 조회 커버는 화면에 쓰이지 않는다
+    if made:
+        try:
+            repo.touch_updated_at(row['id'])
+        except Exception as e:
+            print(f"[{log_prefix}][POSTER_FILL] touch failed id={row.get('id')}: {e}")
+    return made
 
 
 def _cache_poster_for_scan(poster, library_id, folder_path, result, remote_fast_path):
@@ -800,7 +833,7 @@ def _cache_poster_for_scan(poster, library_id, folder_path, result, remote_fast_
     - metadata.json 내장 표지: 파싱 때 읽은 base64를 그대로 써서 원본을 다시 읽지 않는다
     - 폴더 이미지(cover.jpg 등): 작은 파일 하나를 읽는다(원격 포함)
     - 원격의 곡 파일 내장 아트: 건너뛴다(태그만 읽어도 곡 전체를 받게 됨 - 첫 요청 때 생성)
-    - URL 포스터: 건너뛴다(외부 네트워크 - 첫 요청 때 생성)"""
+    - URL 포스터: 여기서 받는다(화면 요청은 URL을 받지 않음 - 2026-11-30). 실패하면 .fail, 강제 재스캔 때 다시 시도"""
     import base64
     started = time.perf_counter()
     if not poster or (remote_fast_path and str(poster).lower().endswith(AUDIO_EXTENSIONS)):
@@ -1195,6 +1228,7 @@ def _hide_unmatched_missing(finder, library_path, library_id, db_type='audiobook
     return hidden
 
 
+@with_poster_fetch_scope
 def scan_audiobook_library(library_path, library_id=None, force=False):
     """
     상위 오디오북 라이브러리 디렉토리를 순회하며 모든 오디오북 폴더를 스캔합니다.
@@ -1216,6 +1250,8 @@ def scan_audiobook_library(library_path, library_id=None, force=False):
     folder_rows = AudiobookRepository.get_folder_rows(library_id)
     # 숨겨진(폴더가 사라졌던) 책은 '등록됨'으로 보지 않는다 - 폴더가 다시 나타나면 처리되며 복원된다
     existing_folder_paths = {os.path.normpath(str(r['folder_path'])) for r in folder_rows if not r.get('is_deleted')}
+    rows_by_folder = {os.path.normpath(str(r['folder_path'])): r for r in folder_rows if not r.get('is_deleted')}
+    posters_filled = 0
     moved_finder = _MovedAudiobookFinder(library_path, folder_rows)
     moved = 0
     changed = 0
@@ -1254,6 +1290,9 @@ def scan_audiobook_library(library_path, library_id=None, force=False):
                     f"reason=already_exists_default_skip "
                     f"folder_path={os.path.normpath(root)}"
                 )
+                if _fill_skipped_poster(AudiobookRepository, rows_by_folder[os.path.normpath(root)],
+                                        'audio', library_id, 'AudiobookScanner'):
+                    posters_filled += 1
                 dirs.clear()
                 continue
             was_new_folder = os.path.normpath(root) not in existing_folder_paths
@@ -1294,6 +1333,7 @@ def scan_audiobook_library(library_path, library_id=None, force=False):
         f"library_id={library_id} "
         f"processed={count} "
         f"skipped={skipped} "
+        f"posters_filled={posters_filled} "
         f"errors={errors} "
         f"moved={moved} "
         f"changed={changed} "

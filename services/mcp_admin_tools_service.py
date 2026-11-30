@@ -41,7 +41,10 @@ _BANNED_KEYWORDS = (
 # 바꾸는 PRAGMA(journal_mode=DELETE 등)가 섞여 들어와도 sqlite는 읽기전용(mode=ro)
 # 커넥션, MariaDB는 SESSION READ ONLY 세션에서 실행되므로 DB 레벨에서 실제로 막힌다.
 
-_ALLOWED_LOG_FILES = ('media_server.log', 'scanner.log', 'lazy_scanner.log', 'scan_history.log', 'mcp_write_audit.log')
+_ALLOWED_LOG_FILES = ('media_server.log', 'scanner.log', 'lazy_scanner.log', 'scan_history.log', 'mcp_write_audit.log',
+                      'client_diag.log', 'client_diag.log.1')
+# client_diag lines can be up to ~4000 chars each, so cap the total returned text.
+_LOG_CHAR_CAPS = {'client_diag.log': 200000, 'client_diag.log.1': 200000}
 
 
 def _validate_readonly_sql(sql):
@@ -167,12 +170,29 @@ class McpAdminToolsService:
                     continue
                 matched.append(line.rstrip('\n'))
 
-        return {
+        out = list(matched)
+        truncated = False
+        cap = _LOG_CHAR_CAPS.get(log_name)
+        if cap:
+            total = 0
+            kept = []
+            for line in reversed(out):  # keep the newest lines
+                total += len(line) + 1
+                if total > cap:
+                    truncated = True
+                    break
+                kept.append(line)
+            out = list(reversed(kept))
+
+        result = {
             'exists': True,
             'file': log_name,
-            'returned_lines': len(matched),
-            'lines': list(matched),
+            'returned_lines': len(out),
+            'lines': out,
         }
+        if truncated:
+            result['truncated_to_chars'] = cap
+        return result
 
     @staticmethod
     def call_api(path, query_params=None, max_response_chars=20000):
@@ -351,6 +371,29 @@ class McpAdminToolsService:
         )
         return {'success': True, 'username': user['username'], 'device_kind': device_kind,
                 'model_id': chosen.id if chosen else '', 'profile': chosen.profile if chosen else None}
+
+    @staticmethod
+    def client_diag_status():
+        """Viewer diagnostic log switch state (read)."""
+        from utils import client_diag_log
+        return client_diag_log.state(force=True)
+
+    @staticmethod
+    def set_client_diag(hours=24):
+        """Turns the viewer diagnostic log on for 1/24/168 hours, or off with 0 (Tier A write)."""
+        McpAdminToolsService._require_write_enabled()
+        from utils import client_diag_log
+        before = client_diag_log.state(force=True)
+        try:
+            hours = int(hours)
+        except (TypeError, ValueError):
+            raise ValueError('hours must be 0 (off), 1, 24 or 168')
+        after = client_diag_log.disable() if hours == 0 else client_diag_log.enable(hours)
+        McpAdminToolsService._write_audit_log(
+            'set_client_diag', 'general', client_diag_log.SETTING_KEY,
+            {'enabled': {'before': before['enabled'], 'after': after['enabled']}, 'until': after['until']},
+        )
+        return {'success': True, **after}
 
     @staticmethod
     def _require_write_enabled():

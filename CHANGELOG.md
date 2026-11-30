@@ -1,4 +1,14 @@
 # CHANGELOG
+## v3.2.3
+- (feat) 뷰어 진단 로그: 관리자가 1시간·24시간·7일 동안 켜면 TXT/EPUB/오디오/영상 뷰어의 화면 배치 값을 `logs/client_diag.log`에 남김(본문·제목 없음, MCP `set_client_diag`) | Viewer diagnostic log: an admin turns it on for 1 h / 24 h / 7 d and TXT/EPUB/audio/video viewers write layout values to `logs/client_diag.log` (no book text or titles; MCP `set_client_diag`)
+- (security) `/api/client-log`가 꺼져 있을 때도 로그인 사용자 누구나 서버 로그에 줄을 쓸 수 있던 문제: 진단 로그가 켜졌을 때만 기록, 사용자당 분당 240줄 | Any logged-in user could write lines to the server log through `/api/client-log`: it now writes only while the diagnostic log is on, 240 lines/min per user
+- (change) 오디오·영상 진단 기록에서 제목·파일 주소를 뺌 | Audio/video diagnostic lines no longer include titles or file URLs
+- (perf) 오디오북·영상 표지: 만들어 둔 표지를 보낼 때 원본 파일을 다시 확인하지 않아, 원격(rclone) 카테고리 스크롤이 표지당 1~2초 기다리던 문제 해결(원본 교체는 스캔 때 반영) | Audiobook/video covers: cached covers are served without re-checking the source file, so scrolling remote (rclone) categories no longer waits 1–2 s per cover (replaced covers update on scan)
+- (perf) 오디오북·영상 포스터 주소(URL)는 스캔 때만 받아 두고 화면에서는 받지 않음, 실패하면 강제 재스캔 전까지 다시 받지 않음: 죽은 주소가 많은 카테고리를 열면 서버가 멈추던 문제(기존 항목은 다음 스캔 때 채움) | Audiobook/video poster URLs are fetched only during scans, never while browsing, and failures are not retried until a forced rescan: categories with many dead URLs stalled the server (existing items fill in on the next scan)
+- (perf) 영상 강좌 표지를 스캔 때 미리 만듦: 처음 볼 때 표지마다 약 0.3초 걸리던 문제 | Video course covers are made during scans: first views no longer take ~0.3 s per cover
+- (change) 오디오북 포스터: 폴더의 `cover.jpg` 등을 메타 파일의 포스터 주소보다 먼저 씀(영상과 같은 순서, 기존 항목은 강제 재스캔 때 반영) | Audiobook posters: folder `cover.jpg` etc. now come before poster URLs from metadata files (same order as video; existing items update on a forced rescan)
+- (fix) 스캔 히스토리에서 오디오북·영상 카테고리가 이름 대신 `카테고리 #번호`로 보이던 문제 | Scan history showed audiobook/video categories as `Category #N` instead of their names
+
 ## v3.2.2
 - (perf) PDF 페이지 모드: 다음 쪽을 미리 그려 두고 방금 본 쪽을 남겨 두어, 넘길 때 기다림이 약 50~300ms에서 거의 없어짐 | PDF page mode: the next page is pre-rendered and the previous one kept, so turning no longer waits (was ~50–300 ms)
 - (fix) PDF 스크롤 모드: 넘길 때마다 전체를 다시 그려 쪽이 안 넘어가거나 앞쪽으로 돌아가던 문제(Safari는 아예 안 넘어감), 이어 볼 쪽이 화면 밖에 열리던 문제(Safari), 폭을 바꾸면 다른 쪽으로 가던 문제 | PDF scroll mode: turning redrew everything so pages often didn't advance or jumped back (never advanced on Safari), resume opened off-screen (Safari), and changing the width moved to another page

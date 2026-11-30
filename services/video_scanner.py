@@ -11,6 +11,7 @@ import yaml
 from services.audiobook_scanner import natural_sort_key
 
 from utils import media_types as _media_types
+from utils.cover_helper import with_poster_fetch_scope
 VIDEO_EXTENSIONS = _media_types.VIDEO_EXTENSIONS
 
 # 자막 사이드카 탐색 확장자 (같은 파일명, 확장자만 다른 파일을 우선순위 순으로 찾음)
@@ -437,6 +438,17 @@ def parse_video_folder(folder_path, existing_episode_cache=None):
     }
 
 
+def _cache_poster_for_scan(poster, library_id):
+    """스캔 때 강좌 표지 캐시를 만든다(예전엔 화면에서 처음 볼 때 만들어 표지마다 약 300ms씩 웹 스레드를 썼다).
+    URL 포스터도 여기서만 받는다 - 화면 요청은 URL을 받지 않는다(2026-11-30). (상태, ms)"""
+    started = time.perf_counter()
+    if not poster:
+        return 'skipped', 0
+    from utils.cover_helper import cache_poster_at_scan
+    state = cache_poster_at_scan(poster, 'video', library_id)
+    return state, int((time.perf_counter() - started) * 1000)
+
+
 def scan_and_save_video_folder(folder_path, library_id=None):
     """
     단일 강좌 폴더를 스캔하여 비디오 DB에 저장/업데이트합니다.
@@ -482,6 +494,7 @@ def scan_and_save_video_folder(folder_path, library_id=None):
         video_id = scan_result['video_id']
         from services.audiobook_scanner import _touch_if_poster_replaced
         _touch_if_poster_replaced(VideoRepository, video_id, meta.get('poster'), 'video', library_id)
+        cover_cache_state, cover_elapsed_ms = _cache_poster_for_scan(meta.get('poster'), library_id)
 
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
         print(
@@ -494,6 +507,7 @@ def scan_and_save_video_folder(folder_path, library_id=None):
             f"episode_inserts={scan_result.get('episode_inserts', 0)} "
             f"episode_updates={scan_result.get('episode_updates', 0)} "
             f"episode_deletes={scan_result.get('episode_deletes', 0)} "
+            f"cover_cache={cover_cache_state} cover_ms={cover_elapsed_ms} "
             f"duration_sec={meta['total_duration']:.1f} "
             f"elapsed_ms={elapsed_ms} "
             f"folder_path={meta['folder_path']}"
@@ -504,6 +518,7 @@ def scan_and_save_video_folder(folder_path, library_id=None):
         return None
 
 
+@with_poster_fetch_scope
 def scan_video_library(library_path, library_id=None, force=False):
     """
     상위 비디오 라이브러리 디렉토리를 순회하며 모든 강좌(코스) 폴더를 스캔합니다.
@@ -523,10 +538,12 @@ def scan_video_library(library_path, library_id=None, force=False):
     library_started_at = time.perf_counter()
 
     from repositories.video_repository import VideoRepository
-    from services.audiobook_scanner import _audio_signature, _MovedAudiobookFinder, _hide_unmatched_missing
+    from services.audiobook_scanner import _audio_signature, _MovedAudiobookFinder, _hide_unmatched_missing, _fill_skipped_poster
     folder_rows = VideoRepository.get_folder_rows(library_id)
     # 숨겨진(폴더가 사라졌던) 강좌는 '등록됨'으로 보지 않는다 - 폴더가 다시 나타나면 처리되며 복원된다
     existing_folder_paths = {os.path.normpath(str(r['folder_path'])) for r in folder_rows if not r.get('is_deleted')}
+    rows_by_folder = {os.path.normpath(str(r['folder_path'])): r for r in folder_rows if not r.get('is_deleted')}
+    posters_filled = 0
     # 폴더 이름 변경/이동 인식과 사라진 강좌 숨김은 오디오북과 같은 규칙(회차 상대 경로+크기가 모두 있으면 같은 강좌)
     moved_finder = _MovedAudiobookFinder(library_path, folder_rows,
                                          load_tracks=VideoRepository.get_video_episodes, extensions=VIDEO_EXTENSIONS)
@@ -553,6 +570,8 @@ def scan_video_library(library_path, library_id=None, force=False):
                 print(f"[VideoScanner][CHANGED] library_id={library_id} reason=file_list_changed folder_path={folder}")
             elif skip_existing and folder in existing_folder_paths:
                 skipped += 1
+                if _fill_skipped_poster(VideoRepository, rows_by_folder[folder], 'video', library_id, 'VideoScanner'):
+                    posters_filled += 1
                 dirs.clear()
                 continue
 
@@ -581,6 +600,7 @@ def scan_video_library(library_path, library_id=None, force=False):
         f"library_id={library_id} "
         f"processed={count} "
         f"skipped={skipped} "
+        f"posters_filled={posters_filled} "
         f"changed={changed} "
         f"moved={moved} "
         f"hidden={hidden} "
@@ -728,6 +748,7 @@ def _poster_kind(poster):
     return 'url' if poster.startswith(('http://', 'https://')) else 'file'
 
 
+@with_poster_fetch_scope
 def scan_video_library_gdrive(share_url, library_id=None, force=False):
     """구글 드라이브 공유 링크 영상 카테고리 스캔(등록만). 카테고리의 rclone 리모트로 목록을 한 번 받고,
     show.yaml/metadata.json은 메타 미러로, 포스터 이미지는 강좌마다 한 장만 받는다. 반환: 처리한 강좌 수."""
@@ -737,7 +758,7 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
     from services.system_health_service import SystemHealthService
     from repositories.category_repository import CategoryRepository
     from repositories.video_repository import VideoRepository
-    from services.audiobook_scanner import _touch_if_poster_replaced
+    from services.audiobook_scanner import _touch_if_poster_replaced, _fill_skipped_poster
 
     started = time.perf_counter()
     folder_id = extract_gdrive_folder_id(share_url)
@@ -794,9 +815,10 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
                    if os.path.normpath(str(r['folder_path'])) == prefix
                    or os.path.normpath(str(r['folder_path'])).startswith(prefix + os.sep)]
     existing = {os.path.normpath(str(r['folder_path'])) for r in folder_rows if not r.get('is_deleted')}
+    rows_by_folder = {os.path.normpath(str(r['folder_path'])): r for r in folder_rows if not r.get('is_deleted')}
     signatures = VideoRepository.get_episode_signatures(library_id) if not force else {}
 
-    count = skipped = changed = errors = 0
+    count = skipped = changed = errors = posters_filled = 0
     found = set()
     for course_rel in sorted(courses, key=natural_sort_key):
         items = courses[course_rel]
@@ -809,6 +831,8 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
                 for it in items if (it.get('name') or '').lower().endswith(VIDEO_EXTENSIONS)])
             if current == signatures.get(key, set()):
                 skipped += 1
+                if _fill_skipped_poster(VideoRepository, rows_by_folder[key], 'video', library_id, 'VideoScanner'):
+                    posters_filled += 1
                 continue
             changed += 1
             print(f"[VideoScanner][CHANGED] library_id={library_id} reason=file_list_changed folder_path={course_path}")
@@ -821,9 +845,11 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
             saved = VideoRepository.save_video_scan(course_path, library_id, result['meta'], result['episodes'])
             poster = result['meta'].get('poster') or ''
             _touch_if_poster_replaced(VideoRepository, saved['video_id'], poster, 'video', library_id)
+            cover_cache_state, cover_elapsed_ms = _cache_poster_for_scan(poster, library_id)
             count += 1
             print(f"[VideoScanner][COURSE_PROCESSED] video_id={saved['video_id']} title={result['meta']['title']} "
-                  f"episodes={len(result['episodes'])} poster={_poster_kind(poster)} gdrive=1 folder_path={course_path}")
+                  f"episodes={len(result['episodes'])} poster={_poster_kind(poster)} "
+                  f"cover_cache={cover_cache_state} cover_ms={cover_elapsed_ms} gdrive=1 folder_path={course_path}")
         except Exception as err:
             errors += 1
             print(f"[VideoScanner ERROR] Failed to save gdrive video course {course_path}: {err}")
@@ -847,5 +873,5 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
     beta_log('scan.summary', db='video', lib=library_id, courses=len(courses), processed=count, skipped=skipped,
              hidden=hidden, errors=errors, took=elapsed_ms / 1000)
     print(f"[VideoScanner][LIBRARY_SCAN_DONE] library_id={library_id} processed={count} skipped={skipped} "
-          f"changed={changed} moved=0 hidden={hidden} errors={errors} force={force} gdrive=1 elapsed_ms={elapsed_ms}")
+          f"posters_filled={posters_filled} changed={changed} moved=0 hidden={hidden} errors={errors} force={force} gdrive=1 elapsed_ms={elapsed_ms}")
     return count

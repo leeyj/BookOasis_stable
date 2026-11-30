@@ -275,6 +275,18 @@ It only reads, and reports "slow" if the remote drive does not answer within 15 
 When a book fails to open in the viewer, regular users see **[Notify administrator]** in place (admins see [Diagnose] instead).
 Reports gather in a "User report" card; reporting the same book again only increases the count. Users can only report books they can see, up to 30 per hour.
 
+### ⑤ Viewer diagnostic log
+Use it to report problems that depend on the device or timing, such as TXT/EPUB text that overlaps or is cut off on one device, or audio/video that stops. Readers see nothing on screen.
+
+1. Settings > General > **Viewer diagnostic log**: pick a duration (1 hour / 24 hours / 7 days) and **[Turn on]**. It applies at once, without [Save]. The MCP tool `set_client_diag` does the same.
+2. On the device with the problem, **reopen** the viewer and reproduce it (a viewer opened before turning it on does not log).
+3. Send `logs/client_diag.log`. It holds layout values only (window size, zoom, column width, scroll position, font state and so on): no book text, titles or book ids, and no server paths or IPs. Users appear as numbers (`user=`).
+4. When done, **[Turn off now]**. It also turns itself off when the time runs out.
+
+* While it is on, every user's viewer logs. The file stays at most 10 MB (5 MB + the previous file `client_diag.log.1`).
+* On Docker, `logs/` is inside the container: copy it out with `docker cp bookoasis:/app/logs/client_diag.log .`. Updating (recreating) the container deletes the file, so copy it first.
+* On Windows (waitress), rolling over at 5 MB can fail while the file is open. Turn it off, move the file, and turn it on again.
+
 ## 12. Table View (metadata cleanup)
 
 In the book list title row, **[Default | By Author | Table]** → **Table** shows one series per row. It is meant for finding series with empty metadata and filling them in place.

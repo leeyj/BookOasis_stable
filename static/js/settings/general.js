@@ -12,6 +12,7 @@ import { getTempShortcut, setTempShortcut, initShortcutRecorderEvents } from './
 import { runVaapiCheck, triggerLazyScanNow } from './system_actions.js';
 import { loadHomeDashboardLayout } from '../dashboard.js?v=20260917-home-widget-plugin-ui-v1';
 import { collectEpaperDeviceSettings, renderEpaperDeviceSettings } from './epaper_devices.js';
+import { initClientDiagDelegation, loadClientDiagState } from './client_diag_settings.js';
 
 function initGeneralDelegation() {
   if (window.__generalDelegationBound) return;
@@ -284,6 +285,8 @@ export async function loadGeneralSettings() {
     applyNonAdminGeneralSettingsMode();
     return;
   }
+  initClientDiagDelegation();
+  loadClientDiagState();
 
   try {
     const data = await api.fetchSystemSettings();

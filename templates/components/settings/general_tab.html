@@ -325,13 +325,33 @@
                                         </label>
                                         <select id="setting-mcp-write-enabled" name="MCP_WRITE_ENABLED" style="width: 100%; max-width: 480px; background: rgba(var(--app-panel-rgb), 0.6); border: 1px solid rgba(var(--app-panel-border-rgb), 0.1); color: var(--app-text-primary); padding: 0.6rem 0.8rem; border-radius: 6px; outline: none; cursor: pointer;">
                                             <option value="0" data-i18n="settings.disabled_default">비활성화 (기본값)</option>
-                                            <option value="1" data-i18n="settings.gen_mcp_write_on">활성화 (Claude 등 MCP 클라이언트가 도서 메타데이터를 직접 수정 가능)</option>
+                                            <option value="1" data-i18n="settings.gen_mcp_write_on">활성화 (Claude 등 MCP 클라이언트가 도서 메타데이터와 일부 설정을 직접 수정 가능)</option>
                                         </select>
                                         <p style="font-size: 0.78rem; color: #f87171; margin: 0.6rem 0 0 0; line-height: 1.4;" data-i18n="settings.gen_mcp_write_desc">
                                             <strong>[경고]</strong> MCP(tools/mcp_server.py)의 장르/태그 수정, 즐겨찾기 일괄 처리 등
-                                            쓰기 도구를 허용합니다. 코어나 플러그인 코드/파일은 절대 건드리지 않으며 서재 DB 메타데이터만
+                                            쓰기 도구를 허용합니다. 코어나 플러그인 코드/파일은 절대 건드리지 않으며 서재 DB 메타데이터와 일부 설정만
                                             변경 가능합니다. 모든 변경은 <code>logs/mcp_write_audit.log</code>에 기록됩니다. 자세한 내용은
                                             <code>docs/guide_mcp_server.md</code>를 참고하세요.
+                                        </p>
+                                    </div>
+
+                                    <!-- Viewer diagnostic log (utils/client_diag_log.py, static/js/settings/client_diag_settings.js) -->
+                                    <div class="library-form-group" style="background: rgba(var(--app-panel-rgb), 0.3); padding: 1rem; border-radius: 6px; border: 1px dashed rgba(var(--app-panel-border-rgb), 0.25);">
+                                        <label for="client-diag-hours" style="font-weight: 700; color: var(--app-text-primary); font-size: 0.9rem; margin-bottom: 0.4rem; display: block;">
+                                            <i class="lc lc-stethoscope" style="margin-right: 0.3rem;"></i> <span data-i18n="settings.gen_client_diag_label">뷰어 진단 로그</span>
+                                        </label>
+                                        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+                                            <select id="client-diag-hours" style="background: rgba(var(--app-panel-rgb), 0.6); border: 1px solid rgba(var(--app-panel-border-rgb), 0.1); color: var(--app-text-primary); padding: 0.5rem 0.7rem; border-radius: 6px; outline: none; cursor: pointer;">
+                                                <option value="1" data-i18n="settings.gen_client_diag_1h">1시간</option>
+                                                <option value="24" selected data-i18n="settings.gen_client_diag_24h">24시간</option>
+                                                <option value="168" data-i18n="settings.gen_client_diag_7d">7일</option>
+                                            </select>
+                                            <button type="button" class="btn-secondary" data-role="client-diag-on" style="padding: 0.5rem 0.9rem;" data-i18n="settings.gen_client_diag_on_btn">켜기</button>
+                                            <button type="button" class="btn-secondary" data-role="client-diag-off" style="padding: 0.5rem 0.9rem;" data-i18n="settings.gen_client_diag_off_btn">지금 끄기</button>
+                                            <span id="client-diag-status" style="font-size: 0.82rem; color: var(--app-text-secondary);"></span>
+                                        </div>
+                                        <p style="font-size: 0.78rem; color: var(--app-text-secondary); margin: 0.6rem 0 0 0; line-height: 1.5;" data-i18n="settings.gen_client_diag_desc">
+                                            켜 두는 동안 모든 사용자의 TXT/EPUB/오디오/영상 뷰어가 화면 배치 값(창 크기, 배율, 단 너비, 스크롤 위치, 글꼴 상태 등)을 <code>logs/client_diag.log</code>에 남깁니다. 책 본문·제목·책 번호는 남기지 않습니다. 정해 둔 시간이 지나면 저절로 꺼집니다. 켠 뒤에는 뷰어를 다시 열어야 기록이 시작됩니다. 이 버튼은 [저장] 없이 바로 적용됩니다. Docker에서는 <code>docker cp bookoasis:/app/logs/client_diag.log .</code> 로 꺼냅니다.
                                         </p>
                                     </div>
                                 </div>

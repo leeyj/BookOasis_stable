@@ -91,7 +91,7 @@ export function createAudioPlaybackEngine() {
       album: meta.series_name || 'Audiobook',
       artwork: meta.cover_image ? [{ src: meta.cover_image }] : []
     });
-    remoteLog('mediasession-metadata-set', { title: track ? track.title : meta.series_name });
+    remoteLog('mediasession-metadata-set', { hasTrack: !!track, hasArtwork: !!meta.cover_image });
 
     // OS가 잠금화면 미디어 컨트롤/백그라운드 재생 대상으로 이 세션을 인지했다면, 잠금
     // 중 사용자가 컨트롤을 조작하지 않아도 최소한 OS가 재생 상태를 물어보는 상호작용이

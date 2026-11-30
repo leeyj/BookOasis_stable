@@ -88,12 +88,30 @@ def lookup_album(album, tracks, providers):
     return None if had_error else {'status': 'not_found'}
 
 
+def _cache_lookup_cover(album, values):
+    """찾은 커버 주소는 여기서(백그라운드) 받아 둔다. 화면 요청은 URL을 받지 않는다(2026-11-30).
+    받기 실패는 .fail로 남고, 이미 찾은 앨범의 커버는 일반 스캔이 캐시가 없을 때 채운다."""
+    if values.get('status') != 'found' or not values.get('cover_url'):
+        return
+    from utils.cover_helper import cache_poster_at_scan
+    state = cache_poster_at_scan(values['cover_url'], 'audio', album.get('library_id'))
+    if state in ('made', 'failed'):
+        print(f"[MusicLookup] album_id={album['id']} cover_cache={state}")
+        if state == 'made':
+            try:
+                from repositories.audiobook_repository import AudiobookRepository
+                AudiobookRepository.touch_updated_at(album['id'])
+            except Exception as e:
+                print(f"[MusicLookup] touch failed album_id={album['id']}: {e}")
+
+
 def run_pending(batch_size=BATCH_SIZE, interval_sec=LOOKUP_INTERVAL_SEC, sleep=time.sleep):
     """조회 대기 앨범을 최대 batch_size건 처리한다. 처리(기록)한 건수를 돌려준다."""
     from repositories.audiobook_repository import AudiobookRepository
     from services.system_health_service import SystemHealthService
 
-    with SystemHealthService.track(*HEALTH_KEY):
+    from utils.cover_helper import poster_fetch_scope
+    with SystemHealthService.track(*HEALTH_KEY), poster_fetch_scope():
         providers = _music_lookup_providers()
         if not providers:
             return 0
@@ -105,6 +123,7 @@ def run_pending(batch_size=BATCH_SIZE, interval_sec=LOOKUP_INTERVAL_SEC, sleep=t
                 AudiobookRepository.save_music_lookup(album['id'], values)
                 done += 1
                 print(f"[MusicLookup] album_id={album['id']} status={values['status']} source={values.get('source')}")
+                _cache_lookup_cover(album, values)
             if values is None or values.get('status') != 'skipped':
                 sleep(interval_sec)  # 외부 API를 부른 경우만 쉰다
         return done

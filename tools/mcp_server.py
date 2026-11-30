@@ -226,6 +226,28 @@ def clear_epaper_cache() -> dict:
 
 
 @mcp.tool()
+def client_diag_status() -> dict:
+    """Viewer diagnostic log switch: enabled, until (epoch s), remaining_sec, file (logs/client_diag.log).
+    While on, every user's TXT/EPUB/audio/video viewer sends layout values (no book text) to that file.
+    Read it with read_logs(log_name="client_diag.log")."""
+    def _run():
+        from services.mcp_admin_tools_service import McpAdminToolsService
+        return McpAdminToolsService.client_diag_status()
+    return _quiet(_run)
+
+
+@mcp.tool()
+def set_client_diag(hours: int = 24) -> dict:
+    """[쓰기 도구] Turns the viewer diagnostic log on for hours = 1, 24 or 168 (7 days), or off with 0.
+    It turns itself off when the time runs out. Viewers already open pick it up when they are reopened
+    (and within ~5 s on the server). "MCP 쓰기 도구 허용" must be on; the change goes to the audit log."""
+    def _run():
+        from services.mcp_admin_tools_service import McpAdminToolsService
+        return McpAdminToolsService.set_client_diag(hours)
+    return _quiet(_run)
+
+
+@mcp.tool()
 def find_missing_offsets(db_type: str = "general", library_id: int = None,
                           limit: int = 50, offset: int = 0) -> dict:
     """zip/cbz 만화책 중 페이지 오프셋 캐시가 없어 재스캔이 필요한 도서 목록을 조회합니다.
@@ -320,7 +342,8 @@ def run_readonly_query(db_type: str = "general", sql: str = "", max_rows: int = 
 def read_logs(log_name: str = "media_server.log", lines: int = 200, search: str = "") -> dict:
     """logs/ 폴더의 서버 로그를 끝에서부터 최근 N줄 조회합니다.
     log_name: media_server.log(웹 프로세스) / scanner.log(스캐너 워커) / lazy_scanner.log /
-    scan_history.log(스캔 요약, 회전 없음) 중 하나만 허용됩니다.
+    scan_history.log(스캔 요약, 회전 없음) / mcp_write_audit.log /
+    client_diag.log, client_diag.log.1(뷰어 진단 로그, 응답은 최근 줄 위주로 20만 자까지) 중 하나만 허용됩니다.
     search를 주면 해당 문자열이 포함된 줄만(대소문자 무시) 필터링합니다."""
     def _run():
         from services.mcp_admin_tools_service import McpAdminToolsService

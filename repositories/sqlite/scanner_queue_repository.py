@@ -655,7 +655,8 @@ class ScannerQueueRepository:
         conn_gen = database.get_connection('general')
         cursor_gen = conn_gen.cursor()
         
-        # 카테고리 ID -> 카테고리명 맵 사전 구축 (general/adult 양쪽)
+        # Category id -> name map over every DB the scheduler scans
+        # (audiobook/video were missing, so their rows fell back to "카테고리 #N").
         lib_names = {}
         try:
             cursor_gen.execute("SELECT id, name FROM libraries")
@@ -664,15 +665,16 @@ class ScannerQueueRepository:
         except Exception:
             pass
 
-        try:
-            with database.connection('adult') as conn_adult:
-                cursor_adult = conn_adult.cursor()
-                cursor_adult.execute("SELECT id, name FROM libraries")
-                for r in cursor_adult.fetchall():
-                    lib_names[f"adult_{r['id']}"] = r['name']
-                conn_adult.close()
-        except Exception:
-            pass
+        for other_db in ('adult', 'audiobook', 'video'):
+            try:
+                with database.connection(other_db) as conn_other:
+                    cursor_other = conn_other.cursor()
+                    cursor_other.execute("SELECT id, name FROM libraries")
+                    for r in cursor_other.fetchall():
+                        lib_names[f"{other_db}_{r['id']}"] = r['name']
+                    conn_other.close()
+            except Exception:
+                pass
 
         try:
             cursor_gen.execute(

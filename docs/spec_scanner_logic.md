@@ -303,8 +303,11 @@ graph TD
 * **제목/저자 폴백**: `metadata.json`/`audio.json` 어느 쪽에도 제목/저자가 없으면 폴더명을 `" - "` 기준으로 분리해 `"저자 - 제목"` 패턴으로 추정합니다.
 
 ### ㉓ 포스터(표지) 탐색
-* 후보 파일명 순서대로 탐색: `poster.jpg` → `cover.jpg` → `folder.jpg` (및 `.png`/`.jpeg` 변형) → 어느 것도 없으면 폴더 내 첫 번째 `.jpg`/`.jpeg`/`.png`/`.webp` 파일 → 그래도 없고 `metadata.json`에 `images.cover`(없으면 `images.poster`, 둘 다 없고 blob이 하나뿐이면 그 blob)가 가리키는 `image_blobs` 항목(base64)이 있으면 **`metadata.json` 경로 자체**를 포스터 소스로 저장합니다(base64는 DB에 넣지 않음). 디코딩은 첫 표지 요청 때 `utils/cover_helper.py`가 하며, 표지가 없으면 `.none` 표시를 남겨 반복 파싱을 막습니다.
-* 일반 스캐너의 [⑨](#⑨-단계별-표지-이미지-추출-및-매핑-전략) 파이프라인과 달리 WebP 변환이나 해시 파일명 재저장을 거치지 않고, 원본 파일 경로를 그대로 DB에 저장합니다.
+* 우선순위(영상 강좌와 같음, 3.2.3): **폴더 이미지** `poster.jpg` → `cover.jpg` → `folder.jpg` (및 `.png`/`.jpeg` 변형) → 어느 것도 없으면 폴더 내 첫 번째 `.jpg`/`.jpeg`/`.png`/`.webp` 파일 → **메타 파일의 포스터 주소(URL)** (`audio.json` `poster`, 음악은 `album.yaml` `posters`) → `metadata.json`에 `images.cover`(없으면 `images.poster`, 둘 다 없고 blob이 하나뿐이면 그 blob)가 가리키는 `image_blobs` 항목(base64)이 있으면 **`metadata.json` 경로 자체**(base64는 DB에 넣지 않음) → (음악, 로컬) 첫 곡의 내장 아트. 폴더 이미지를 먼저 쓰는 이유는 외부 주소가 죽거나 막혀도 로컬 표지가 그대로 보이게 하기 위함입니다.
+* DB에는 원본 경로(또는 URL)를 저장하고, 표지 캐시(`covers/audio/<카테고리>/<md5>.webp`)는 **스캔 때** 만듭니다(`cache_poster_at_scan`). 예외: 원격 카테고리의 곡 내장 아트는 곡 전체를 받게 되므로 첫 표지 요청 때 만듭니다. 표지가 없는 `metadata.json`·곡 파일은 `.none` 표시를 남겨 반복 파싱을 막습니다.
+* **URL 포스터는 스캔 때만 받습니다. 화면 표지 요청은 URL을 받지 않고**, 캐시가 없으면 기본 그림을 보냅니다(응답 없는 주소 하나가 웹 스레드를 약 10초 잡아, 많으면 서버 전체가 멈췄음). 받기는 내부망 주소 차단·리다이렉트 재검사·10MB 제한을 거치고, 연결 3초·읽기 10초 제한입니다. 한 카테고리 스캔 안에서 연결 실패·시간 초과가 난 호스트의 나머지 주소는 기다리지 않습니다.
+* 받기 실패는 `<md5>.fail`로 남고 기한 없이 다시 받지 않습니다. **강제 재스캔**이 지우고 다시 시도합니다. 일반 스캔은 등록된 폴더를 건너뛰지만, 표지 캐시가 없고 `.fail`·`.none`도 없는 항목은 이때 채웁니다(업그레이드 전에 등록된 URL 포스터 포함). 음악 외부 조회(플러그인) 커버도 같은 규칙입니다.
+* 같은 경로의 이미지를 덮어쓰면 스캔이 `.sig`(원본 수정시각:크기)로 알아채 낡은 캐시를 지우고 표지 주소(`?t=`)를 바꿉니다. 화면 요청은 원본을 다시 확인하지 않습니다(원격 마운트에서 표지마다 목록 호출이 되던 문제).
 
 ### ㉔ 트랙 길이(Duration) 분석: 다단계 폴백과 원격 고속 경로
 가장 정교한 서브시스템으로, 오디오 파일 전체를 열지 않고도 재생 시간을 추정하는 것을 목표로 합니다 (`get_audio_duration_and_size`):
@@ -332,7 +335,7 @@ graph TD
 * **감지 단위**: `os.walk`로 돌며 영상 확장자(`VIDEO_EXTENSIONS = .mp4, .mkv, .avi, .webm, .mov, .m4v, .ts`) 파일이 있는 폴더를 강좌로 보고, 그 아래로는 더 내려가지 않습니다(`dirs.clear()`). 회차는 하위 폴더까지 모아 자연 정렬합니다.
 * **스킵 정책**: 오디오북과 같습니다. 등록된 강좌는 건너뛰되, 파일 목록 서명(상대 경로 + 크기)이 DB 회차(`VideoRepository.get_episode_signatures`)와 다르면 다시 처리해 새 회차를 등록합니다(`[VideoScanner][CHANGED]`).
 * **메타데이터**: 강좌 폴더의 `show.yaml`(Plex TV 쇼 스타일)이 있으면 강좌·회차 정보를 읽습니다(시즌은 첫 시즌만). 없으면 폴더 이름을 제목으로 씁니다. 윌라 영상 `metadata.json`이 있으면 `cover_url`과 `clips[].title`만 씁니다(회차 길이는 쓰지 않습니다. 길이가 채워지면 코덱 분석이 건너뛰어지기 때문입니다).
-* **포스터**: 폴더 이미지(`poster/cover/folder` + `.jpg/.png/.jpeg/.webp`, 없으면 첫 이미지 파일) → `show.yaml` `art`/`posters`(URL 또는 강좌 폴더 기준 파일명, 목록이면 첫 값) → `metadata.json` `cover_url` 순입니다(`_resolve_course_poster`).
+* **포스터**: 폴더 이미지(`poster/cover/folder` + `.jpg/.png/.jpeg/.webp`, 없으면 첫 이미지 파일) → `show.yaml` `art`/`posters`(URL 또는 강좌 폴더 기준 파일명, 목록이면 첫 값) → `metadata.json` `cover_url` 순입니다(`_resolve_course_poster`). 표지 캐시는 스캔 때 만들고, URL 받기·실패 규칙은 오디오북([㉓](#㉓-포스터표지-탐색))과 같습니다.
 * **회차 제목**: `show.yaml` 회차 제목 → `metadata.json` `clips[].title`(번호로 연결) → 파일명(`S01E02.`·`S01E02 - ` 접두어 제거) 순입니다.
 * **구글 드라이브 공유 링크 줄(클로즈 베타 `GDRIVE_LINK_BETA`)**: `scan_video_library_gdrive`가 카테고리 리모트로 목록을 한 번 받아(`rclone lsjson`) 같은 규칙으로 강좌를 묶습니다. 강좌 폴더 최상위의 `show.yaml`·`metadata.json`은 메타 미러(`cache/gdrive_meta/video_lib_<id>/<폴더 ID>/`)로, 포스터 이미지는 강좌마다 한 장만 `.../_posters/`로 받습니다. 영상 파일은 읽지 않습니다. 회차 경로는 `gdrive:/<폴더 ID>/<상대 경로>?gid=<파일 ID>`이고 길이는 0이며, 길이·코덱 분석(㉗)과 컨테이너 재검사 대상에서 빠집니다. 목록에서 사라진 강좌는 숨기고(대량이면 보류), 이동 인식과 자막은 아직 없습니다. 재생은 아직 지원하지 않습니다.
 * **자막**: 같은 이름의 `.srt`/`.smi`/`.vtt` 사이드카를 찾습니다. 언어 태그(`Movie.ko.srt`)를 인식하고, 부분 자막(`forced`)은 빼며, 한국어와 `srt`를 우선합니다(`_find_sidecar_subtitle`).
