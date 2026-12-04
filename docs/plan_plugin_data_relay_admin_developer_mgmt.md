@@ -45,3 +45,16 @@
 2. 삭제 API (`DELETE /api/dev/plugins/<plugin_id>`, `DELETE /admin/plugins/<plugin_id>`) 구현 + cascade 테스트
 3. 개발자 대시보드 라우트/템플릿 구현
 4. 로컬 전체 회귀 테스트 후 fly.io 재배포
+
+## 2026-12-03: 관리자용 개발자 계정 관리 추가 (A안)
+- 계기: 개발자 secret을 초기화해야 하는데 화면이 없었다. 위 계획(1~4)은 개발자 본인 화면과 플러그인 삭제만 다루고, 관리자가 개발자 계정을 다루는 화면은 빠져 있었다.
+- 결정: 위 계획 전체(B안) 대신, `/admin`에 개발자 계정 표만 추가한다. 관리자 다중 계정, 개발자 대시보드, 플러그인 삭제는 아직 만들지 않는다.
+- 구현: `developers.status`(active/suspended) 칸 추가(시작 시 자동 추가). secret 재발급은 결과를 별도 화면에 한 번만 표시한다(URL·쿠키에 넣지 않음, no-store). 정지는 `/register` 인증만 막는다. 삭제는 플러그인이 없는 계정만, developer_id를 다시 입력해야 실행된다(플러그인 삭제 정책은 위 3번에서 따로 정함).
+- 이미지에 로컬 DB나 `__pycache__`가 섞이지 않도록 `plugin_data_relay/.dockerignore`를 추가했다.
+- 같은 날 추가: 관리자가 플러그인별 일일 쓰기 상한을 `/admin`에서 바꿀 수 있다(빈칸 = 무제한). 사용자 결정으로 관리자 입력은 `MAX_DAILY_WRITE_LIMIT`(500)에 묶지 않는다. 500은 개발자가 `/register`에서 요청할 수 있는 값의 상한으로만 남는다.
+
+## 2026-12-03 이후 할 일 (미착수)
+1. **[우선] 최종 사용자 계정 가로채기**: `/api/<plugin_id>/verify`가 `authenticate_end_user(..., create_if_missing=True)`로 호출되어, 이미 있는 user_id에 다른 secret_token을 보내면 거부하지 않고 토큰을 덮어쓴다. 누구든 남의 user_id를 차지하고 그 레코드를 지울 수 있다. 고칠 때 클라이언트(`sample_plugins/metadata/bo_relayss` 패턴 등)의 기기 변경 흐름을 같이 봐야 한다 [추정: 덮어쓰기는 기기 변경 재인증용 의도].
+2. 플러그인 삭제(위 3번 정책). `deploy_smoketest`가 정리 대상.
+3. 운영: 단일 머신 SQLite, auto_stop 콜드 스타트, ADMIN_PASSWORD 단일, 백업은 fly 볼륨 스냅샷 의존 [추정, 미확인] — 당장은 문제 아님.
+- 이 날 변경(개발자 관리, 일일 상한)은 배포했지만 커밋하지 않은 상태로 멈췄다.

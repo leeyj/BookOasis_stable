@@ -131,6 +131,12 @@
     </nav>
 
     <div class="container-fluid px-4">
+        {% if notice %}
+        <div class="alert alert-success py-2">{{ notice }}</div>
+        {% endif %}
+        {% if error %}
+        <div class="alert alert-danger py-2">{{ error }}</div>
+        {% endif %}
         <div class="row g-3 mb-4">
             <div class="col-md-6">
                 <div class="stat-card">
@@ -187,7 +193,15 @@
                                 </td>
                                 <td>{{ plugin.user_count }}명</td>
                                 <td>{{ plugin.record_count }}개</td>
-                                <td><span class="text-secondary small">{{ plugin.daily_write_limit and (plugin.daily_write_limit ~ '건/일') or '무제한' }}</span></td>
+                                <td>
+                                    <form method="POST" action="/admin/plugins/{{ plugin.plugin_id }}/daily_limit" class="d-flex gap-1 align-items-center">
+                                        <input type="number" name="daily_write_limit" min="1" step="1"
+                                               value="{{ plugin.daily_write_limit if plugin.daily_write_limit else '' }}"
+                                               placeholder="무제한" title="사용자 1명당 24시간 쓰기 건수. 비우면 무제한"
+                                               class="form-control form-control-sm bg-dark text-light border-secondary" style="width: 90px;">
+                                        <button type="submit" class="btn btn-sm btn-outline-info" title="저장"><i class="bi bi-save"></i></button>
+                                    </form>
+                                </td>
                                 <td><span class="text-secondary small">{{ plugin.created_at }}</span></td>
                                 <td>
                                     {% if plugin.status != 'approved' %}
@@ -209,6 +223,75 @@
                                     <i class="bi bi-inbox display-5 d-block mb-2"></i>
                                     등록된 플러그인이 없습니다.
                                 </td>
+                            </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="main-card mt-4 mb-5">
+            <h5 class="fw-bold mb-1 text-light d-flex align-items-center">
+                <i class="bi bi-people-fill text-info me-2"></i>개발자 계정 ({{ developers|length }}명)
+            </h5>
+            <p class="text-secondary small mb-3">
+                secret 재발급: 새 secret은 다음 화면에 한 번만 보입니다. 이전 secret은 바로 쓸 수 없게 됩니다.
+                정지: 새 플러그인 등록만 막고, 이미 승인된 플러그인은 그대로 동작합니다.
+                삭제: 등록한 플러그인이 없는 계정만 지울 수 있으며 developer_id를 다시 입력해야 합니다.
+            </p>
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th>Developer ID</th>
+                            <th>상태</th>
+                            <th>플러그인 수</th>
+                            <th>가입일시</th>
+                            <th>관리</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if developers %}
+                            {% for dev in developers %}
+                            <tr>
+                                <td><span class="plugin-id-text"><i class="bi bi-person-badge me-1 text-info"></i>{{ dev.developer_id }}</span></td>
+                                <td>
+                                    {% if dev.status == 'suspended' %}
+                                        <span class="status-badge status-rejected"><i class="bi bi-pause-circle-fill me-1"></i>정지됨</span>
+                                    {% else %}
+                                        <span class="status-badge status-approved"><i class="bi bi-check-circle-fill me-1"></i>사용 중</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ dev.plugin_count }}개</td>
+                                <td><span class="text-secondary small">{{ dev.created_at }}</span></td>
+                                <td>
+                                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                                        <form method="POST" action="/admin/developers/{{ dev.developer_id }}/reset_secret" class="d-inline">
+                                            <button type="submit" class="btn btn-sm btn-outline-warning"><i class="bi bi-key"></i> secret 재발급</button>
+                                        </form>
+                                        {% if dev.status == 'suspended' %}
+                                        <form method="POST" action="/admin/developers/{{ dev.developer_id }}/activate" class="d-inline">
+                                            <button type="submit" class="btn btn-sm btn-outline-success"><i class="bi bi-play-fill"></i> 정지 해제</button>
+                                        </form>
+                                        {% else %}
+                                        <form method="POST" action="/admin/developers/{{ dev.developer_id }}/suspend" class="d-inline">
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-pause-fill"></i> 정지</button>
+                                        </form>
+                                        {% endif %}
+                                        {% if dev.plugin_count == 0 %}
+                                        <form method="POST" action="/admin/developers/{{ dev.developer_id }}/delete" class="d-inline-flex gap-1">
+                                            <input type="text" name="confirm_id" class="form-control form-control-sm bg-dark text-light border-secondary"
+                                                   style="width: 150px;" placeholder="developer_id 입력" autocomplete="off" required>
+                                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i> 삭제</button>
+                                        </form>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        {% else %}
+                            <tr>
+                                <td colspan="5" class="text-center py-4 text-secondary">가입한 개발자가 없습니다.</td>
                             </tr>
                         {% endif %}
                     </tbody>

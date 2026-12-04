@@ -1091,6 +1091,23 @@ def _count_books(self, db_type):
     return int((row["cnt"] if row else 0) or 0)
 ```
 
+### Latest books per category (3.2.4+)
+
+For things like a home widget that shows "the latest N books in one category", query in the shape below. The `books(library_id, created_at)` index (`idx_books_library_created`, on both SQLite and MariaDB) lets the database read only the first N entries without sorting, even in large categories (measured: about 170 ms → under 1 ms in a 60k-book category).
+
+```python
+rows = gateway.fetch_all(
+    "SELECT id, title, cover_image, created_at FROM books "
+    "WHERE library_id = ? AND COALESCE(is_deleted, 0) = 0 "
+    "ORDER BY created_at DESC, id DESC LIMIT ?",
+    (library_id, 20),
+) or []
+```
+
+- **Always add `id DESC`.** Books added by one scan often share the same `created_at`, so without it their order can change between runs.
+- Wrapping the sort key in an expression (`COALESCE(created_at, ...)`, `DATE(created_at)`, ...) stops the index from being used and sorts the whole category.
+- Asking for several categories at once (`library_id IN (...)`) in newest-first order does not benefit from this index. Query each category separately.
+
 ### Reading the category type (`content_kind`, classification criterion)
 
 Each category (library) can carry a **type** assigned by the administrator (manga, book, magazine, ...). Plugins that search or match across categories (e.g. related works) can use it to tell which kind of category a same-titled series belongs to. The core only stores and exposes the value.

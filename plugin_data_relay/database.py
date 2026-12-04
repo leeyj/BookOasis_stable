@@ -22,6 +22,10 @@ PLUGIN_STATUS_APPROVED = "approved"
 PLUGIN_STATUS_REJECTED = "rejected"
 PLUGIN_STATUSES = {PLUGIN_STATUS_PENDING, PLUGIN_STATUS_APPROVED, PLUGIN_STATUS_REJECTED}
 
+DEVELOPER_STATUS_ACTIVE = "active"
+DEVELOPER_STATUS_SUSPENDED = "suspended"
+DEVELOPER_STATUSES = {DEVELOPER_STATUS_ACTIVE, DEVELOPER_STATUS_SUSPENDED}
+
 # sqlite/SQL 예약어 중 식별자로 쓰이면 위험한 것들 차단
 RESERVED_WORDS = {
     "select", "insert", "update", "delete", "drop", "create", "alter", "table",
@@ -94,6 +98,11 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    try:
+        cursor.execute("ALTER TABLE developers ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    except sqlite3.OperationalError:
+        pass  # column already exists
+
     # 기존(승인/개발자 계정/일일쓰기상한 개념 도입 이전)에 생성된 DB를 위한 마이그레이션
     for column_def in (
         "status TEXT NOT NULL DEFAULT 'pending'",
@@ -158,11 +167,52 @@ def register_developer(cursor, developer_id):
 
 
 def verify_developer_secret(cursor, developer_id, developer_secret):
-    cursor.execute("SELECT developer_secret_hash FROM developers WHERE developer_id = ?", (developer_id,))
+    cursor.execute("SELECT developer_secret_hash, status FROM developers WHERE developer_id = ?", (developer_id,))
     row = cursor.fetchone()
     if not row:
         return False
-    return row["developer_secret_hash"] == hash_secret(developer_secret)
+    if row["status"] != DEVELOPER_STATUS_ACTIVE:
+        return False
+    return secrets.compare_digest(row["developer_secret_hash"], hash_secret(developer_secret))
+
+
+def list_developers(cursor):
+    """Admin view: every developer with the number of plugins they registered."""
+    cursor.execute('''
+        SELECT d.developer_id, d.status, d.created_at, COUNT(p.plugin_id) AS plugin_count
+        FROM developers d
+        LEFT JOIN plugins p ON p.developer_id = d.developer_id
+        GROUP BY d.developer_id
+        ORDER BY d.created_at DESC
+    ''')
+    return [dict(row) for row in cursor.fetchall()]
+
+
+def reset_developer_secret(cursor, developer_id):
+    """Issue a new developer_secret. Returns the plaintext (shown once) or None if no such developer."""
+    new_secret = generate_secret()
+    cursor.execute(
+        "UPDATE developers SET developer_secret_hash = ? WHERE developer_id = ?",
+        (hash_secret(new_secret), developer_id),
+    )
+    return new_secret if cursor.rowcount > 0 else None
+
+
+def set_developer_status(cursor, developer_id, status):
+    if status not in DEVELOPER_STATUSES:
+        raise InvalidIdentifierError(f"status는 {sorted(DEVELOPER_STATUSES)} 중 하나여야 합니다.")
+    cursor.execute("UPDATE developers SET status = ? WHERE developer_id = ?", (status, developer_id))
+    return cursor.rowcount > 0
+
+
+def delete_developer(cursor, developer_id):
+    """Delete a developer account that owns no plugins.
+    Raises InvalidIdentifierError if plugins still reference it (plugin deletion is a separate policy)."""
+    cursor.execute("SELECT COUNT(*) AS c FROM plugins WHERE developer_id = ?", (developer_id,))
+    if cursor.fetchone()["c"] > 0:
+        raise InvalidIdentifierError("등록한 플러그인이 있는 개발자는 삭제할 수 없습니다. 대신 정지하세요.")
+    cursor.execute("DELETE FROM developers WHERE developer_id = ?", (developer_id,))
+    return cursor.rowcount > 0
 
 
 def register_plugin(cursor, plugin_id, fields, developer_id, daily_write_limit=None):
@@ -249,6 +299,20 @@ def set_plugin_status(cursor, plugin_id, status):
     if status not in PLUGIN_STATUSES:
         raise InvalidIdentifierError(f"status는 {sorted(PLUGIN_STATUSES)} 중 하나여야 합니다.")
     cursor.execute("UPDATE plugins SET status = ? WHERE plugin_id = ?", (status, plugin_id))
+    return cursor.rowcount > 0
+
+
+def set_daily_write_limit(cursor, plugin_id, daily_write_limit):
+    """Admin override. None = unlimited. Not clamped to MAX_DAILY_WRITE_LIMIT:
+    that cap only bounds what developers may request at /register."""
+    if daily_write_limit is not None:
+        try:
+            daily_write_limit = int(daily_write_limit)
+        except (TypeError, ValueError):
+            raise InvalidIdentifierError("일일 상한은 정수여야 합니다.")
+        if daily_write_limit < 1:
+            raise InvalidIdentifierError("일일 상한은 1 이상이어야 합니다. 무제한은 빈칸으로 저장하세요.")
+    cursor.execute("UPDATE plugins SET daily_write_limit = ? WHERE plugin_id = ?", (daily_write_limit, plugin_id))
     return cursor.rowcount > 0
 
 

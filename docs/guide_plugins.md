@@ -1243,6 +1243,23 @@ def _count_books(self, db_type):
     return int((row["cnt"] if row else 0) or 0)
 ```
 
+### 카테고리별 최근 추가 도서 (3.2.4+)
+
+홈 위젯처럼 "카테고리 하나의 최근 추가 N권"이 필요하면 아래 모양으로 조회하십시오. `books(library_id, created_at)` 인덱스(`idx_books_library_created`, SQLite·MariaDB 공통)가 있어서, 카테고리가 커도 정렬 없이 앞의 N권만 읽습니다(실측: 6만 권 카테고리에서 약 170ms → 1ms 미만).
+
+```python
+rows = gateway.fetch_all(
+    "SELECT id, title, cover_image, created_at FROM books "
+    "WHERE library_id = ? AND COALESCE(is_deleted, 0) = 0 "
+    "ORDER BY created_at DESC, id DESC LIMIT ?",
+    (library_id, 20),
+) or []
+```
+
+- **`id DESC`를 꼭 붙이십시오.** 한 번의 스캔으로 들어온 책은 `created_at`이 같은 경우가 많아서, 빼면 같은 시각의 책 순서가 실행마다 달라질 수 있습니다.
+- 정렬 키를 `created_at`이 아닌 식(`COALESCE(created_at, ...)`, `DATE(created_at)` 등)으로 감싸면 인덱스를 쓰지 못하고 카테고리 전체를 정렬합니다.
+- 여러 카테고리를 한꺼번에(`library_id IN (...)`) 최신순으로 받으면 이 인덱스의 효과가 없습니다. 카테고리마다 따로 조회하십시오.
+
 ### 카테고리 속성 읽기 (`content_kind`, 분류 기준)
 
 카테고리(라이브러리)에는 관리자가 지정한 **속성**(만화·도서·잡지 등)이 있어서, 여러 카테고리에 걸쳐 검색·매칭하는 플러그인(예: 연관작품)이 "같은 제목이지만 어느 종류의 카테고리인지"를 구분하는 기준으로 쓸 수 있습니다. 코어는 값을 저장·노출하기만 합니다.

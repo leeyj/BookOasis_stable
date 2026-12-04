@@ -6,6 +6,9 @@ from database import (
     get_plugin_fields, register_plugin, verify_plugin_secret,
     get_plugin_status, set_plugin_status,
     register_developer, verify_developer_secret,
+    set_daily_write_limit,
+    list_developers, reset_developer_secret, set_developer_status, delete_developer,
+    DEVELOPER_STATUS_ACTIVE, DEVELOPER_STATUS_SUSPENDED,
     get_daily_write_limit, count_writes_last_24h, find_record_by_unique_key, compute_aggregate,
     PLUGIN_STATUS_APPROVED, PLUGIN_STATUS_REJECTED,
 )
@@ -89,8 +92,15 @@ def admin_panel():
             "daily_write_limit": p["daily_write_limit"],
         })
 
+    developers = list_developers(cursor)
     conn.close()
-    return render_template("admin.html", plugins=plugins)
+    return render_template(
+        "admin.html",
+        plugins=plugins,
+        developers=developers,
+        notice=request.args.get("notice", ""),
+        error=request.args.get("error", ""),
+    )
 
 
 @app.route("/admin/plugins/<plugin_id>/approve", methods=["POST"])
@@ -117,6 +127,92 @@ def reject_plugin(plugin_id):
     conn.commit()
     conn.close()
     return redirect(url_for("admin_panel"))
+
+
+@app.route("/admin/plugins/<plugin_id>/daily_limit", methods=["POST"])
+def admin_set_daily_limit(plugin_id):
+    if not is_admin_logged_in():
+        return redirect(url_for("admin_login"))
+
+    raw = request.form.get("daily_write_limit", "").strip()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        changed = set_daily_write_limit(cursor, plugin_id, raw or None)
+        conn.commit()
+    except InvalidIdentifierError as e:
+        conn.close()
+        return redirect(url_for("admin_panel", error=str(e)))
+    conn.close()
+    if not changed:
+        return redirect(url_for("admin_panel", error=f"플러그인 '{plugin_id}'를 찾을 수 없습니다."))
+    shown = f"{int(raw)}건/일" if raw else "무제한"
+    return redirect(url_for("admin_panel", notice=f"'{plugin_id}'의 일일 상한을 {shown}으로 바꿨습니다."))
+
+
+@app.route("/admin/developers/<developer_id>/reset_secret", methods=["POST"])
+def admin_reset_developer_secret(developer_id):
+    if not is_admin_logged_in():
+        return redirect(url_for("admin_login"))
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    new_secret = reset_developer_secret(cursor, developer_id)
+    conn.commit()
+    conn.close()
+    if new_secret is None:
+        return redirect(url_for("admin_panel", error=f"개발자 '{developer_id}'를 찾을 수 없습니다."))
+    # Rendered directly (not redirected) so the plaintext secret never goes into a URL or cookie.
+    response = app.make_response(render_template("secret_reset.html", developer_id=developer_id, developer_secret=new_secret))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/admin/developers/<developer_id>/suspend", methods=["POST"])
+def admin_suspend_developer(developer_id):
+    return _change_developer_status(developer_id, DEVELOPER_STATUS_SUSPENDED, "정지했습니다")
+
+
+@app.route("/admin/developers/<developer_id>/activate", methods=["POST"])
+def admin_activate_developer(developer_id):
+    return _change_developer_status(developer_id, DEVELOPER_STATUS_ACTIVE, "정지를 풀었습니다")
+
+
+def _change_developer_status(developer_id, status, done_text):
+    if not is_admin_logged_in():
+        return redirect(url_for("admin_login"))
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    changed = set_developer_status(cursor, developer_id, status)
+    conn.commit()
+    conn.close()
+    if not changed:
+        return redirect(url_for("admin_panel", error=f"개발자 '{developer_id}'를 찾을 수 없습니다."))
+    return redirect(url_for("admin_panel", notice=f"개발자 '{developer_id}'를 {done_text}."))
+
+
+@app.route("/admin/developers/<developer_id>/delete", methods=["POST"])
+def admin_delete_developer(developer_id):
+    if not is_admin_logged_in():
+        return redirect(url_for("admin_login"))
+
+    confirm_id = request.form.get("confirm_id", "").strip()
+    if confirm_id != developer_id:
+        return redirect(url_for("admin_panel", error="확인용으로 입력한 developer_id가 일치하지 않아 삭제하지 않았습니다."))
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        deleted = delete_developer(cursor, developer_id)
+        conn.commit()
+    except InvalidIdentifierError as e:
+        conn.close()
+        return redirect(url_for("admin_panel", error=str(e)))
+    conn.close()
+    if not deleted:
+        return redirect(url_for("admin_panel", error=f"개발자 '{developer_id}'를 찾을 수 없습니다."))
+    return redirect(url_for("admin_panel", notice=f"개발자 '{developer_id}'를 삭제했습니다."))
 
 
 def check_plugin_usable(cursor, plugin_id):
@@ -204,7 +300,7 @@ def plugin_schema_register():
 
     if not verify_developer_secret(cursor, developer_id, developer_secret):
         conn.close()
-        return jsonify({"success": False, "message": "개발자 인증 실패"}), 401
+        return jsonify({"success": False, "message": "개발자 인증 실패 (secret이 틀렸거나 정지된 계정입니다)"}), 401
 
     try:
         validate_identifier(plugin_id, "plugin_id")

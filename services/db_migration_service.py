@@ -837,6 +837,12 @@ _INDEXES_SQL = """
     CREATE INDEX IF NOT EXISTS idx_plugin_group_assignments_group_id ON plugin_group_assignments(group_id);
     CREATE INDEX IF NOT EXISTS idx_books_is_favorite ON books(is_favorite);
     CREATE INDEX IF NOT EXISTS idx_books_created_at ON books(created_at);
+    -- For plugins: "latest N books in one category" (WHERE library_id = ? ORDER BY created_at DESC, id DESC LIMIT n)
+    -- reads only the first n entries instead of sorting the whole category. Core queries keep their plans
+    -- (checked 2026-12 on SQLite and MariaDB). That holds because created_at is the insert time
+    -- (DEFAULT CURRENT_TIMESTAMP) and so follows id order; if created_at ever comes from elsewhere
+    -- (e.g. file mtime), re-check plans that read whole categories through this index.
+    CREATE INDEX IF NOT EXISTS idx_books_library_created ON books(library_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_books_series_lib_title ON books(series_name, library_id, title);
     CREATE INDEX IF NOT EXISTS idx_books_library_active_series ON books(library_id, COALESCE(is_deleted, 0), COALESCE(series_name, ''));
     CREATE INDEX IF NOT EXISTS idx_series_summary_order ON series_summary(library_id, sort_series_name, representative_book_id);
@@ -1629,6 +1635,9 @@ def _ensure_mariadb_indexes():
         ('media_adult', 'books', 'idx_books_library_id', 'CREATE INDEX idx_books_library_id ON books (library_id)'),
         ('media_adult', 'books', 'idx_books_title', 'CREATE INDEX idx_books_title ON books (title(255))'),
         ('media_adult', 'books', 'idx_books_isbn', 'CREATE INDEX idx_books_isbn ON books (isbn)'),
+        # For plugins' per-category "latest N" queries; see idx_books_library_created in _INDEXES_SQL.
+        ('media_general', 'books', 'idx_books_library_created', 'CREATE INDEX idx_books_library_created ON books (library_id, created_at)'),
+        ('media_adult', 'books', 'idx_books_library_created', 'CREATE INDEX idx_books_library_created ON books (library_id, created_at)'),
     ]
 
     for db_name, tbl, idx_name, idx_sql in required_indexes:

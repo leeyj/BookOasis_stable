@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS books (
     INDEX idx_books_series_name (series_name(255)),
     INDEX idx_books_series_alias (series_alias(255)),
     INDEX idx_books_library_id (library_id),
+    INDEX idx_books_library_created (library_id, created_at),
     INDEX idx_books_title (title(255)),
     INDEX idx_books_isbn (isbn)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

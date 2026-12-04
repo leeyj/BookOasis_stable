@@ -3,6 +3,7 @@
 reading_progress_repository.py – MariaDB 전용 독서 진행률(user_progress) 및 활동 로그(user_reading_log) 데이터 액세스 레이어
 """
 import database
+from repositories import recent_added_shared
 
 class ReadingProgressRepository:
     @staticmethod
@@ -358,7 +359,14 @@ class ReadingProgressRepository:
         safe_user_id = int(user_id) if user_id is not None else -1
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            # Newest 1000 books per permitted category, merged (see repositories/recent_added_shared.py):
+            # joining the permission table here read every visible book first (~300 ms for 92k books).
+            library_ids = recent_added_shared.allowed_library_ids(cursor, '%s', safe_user_id)
+            if not library_ids:
+                return []
+            newest_sql, newest_params = recent_added_shared.newest_books_sql(
+                '%s', library_ids, recent_added_shared.HOME_RECENT_COLUMNS, 1000)
+            cursor.execute(f"""
                 SELECT b.id, b.library_id, b.title, b.title_alias, b.series_name, b.series_alias, b.cover_image, b.cover_updated_at, b.file_format, b.total_pages, b.created_at,
                        CASE WHEN uf.book_id IS NULL THEN 0 ELSE 1 END AS is_favorite, b.metadata_locked
                 FROM (
@@ -369,22 +377,13 @@ class ReadingProgressRepository:
                                    CASE WHEN recent_books.series_name IS NULL OR recent_books.series_name = '' THEN NULL ELSE recent_books.series_name END
                                ORDER BY recent_books.created_at DESC, recent_books.id DESC
                            ) AS series_rank
-                    FROM (
-                        SELECT b.id, b.library_id, b.title, b.title_alias, b.series_name, b.series_alias,
-                               b.cover_image, b.cover_updated_at, b.file_format, b.total_pages, b.created_at,
-                               COALESCE(b.metadata_locked, 0) AS metadata_locked
-                        FROM books b
-                        JOIN user_category_permissions p ON b.library_id = p.library_id
-                        WHERE COALESCE(b.is_deleted, 0) = 0 AND p.user_id = %s AND p.has_access = 1
-                        ORDER BY b.created_at DESC, b.id DESC
-                        LIMIT 1000
-                    ) recent_books
+                    FROM ({newest_sql}) recent_books
                 ) b
                 LEFT JOIN user_favorites uf ON uf.book_id = b.id AND uf.user_id = %s
                 WHERE b.series_rank = 1
                 ORDER BY b.created_at DESC, b.id DESC
                 LIMIT 20
-            """, (safe_user_id, safe_user_id))
+            """, tuple(newest_params) + (safe_user_id,))
             rows = cursor.fetchall()
         return [dict(row) for row in rows]
 
