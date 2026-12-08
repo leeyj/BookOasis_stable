@@ -1,4 +1,7 @@
 # CHANGELOG
+## v3.2.5
+- (feat) 도서 메뉴(우클릭·길게 누르기): 읽던 권도 "읽은 상태로 변경 (완독)"으로 한 권만 완독 처리(전에는 안 읽은 권에만 나옴) | Book menu (right-click / long-press): in-progress books can now be marked finished one at a time ("Mark as Read" used to appear only for unread books)
+
 ## v3.2.4
 - (perf) 도서 DB에 카테고리별 추가일 인덱스 추가: 플러그인이 카테고리 하나의 최근 추가 N권을 정렬 없이 읽음(6만 권 카테고리 약 170ms → 1ms 미만, 플러그인 가이드에 조회 예시) | Books DB: per-category added-date index, so plugins read the latest N books of one category without sorting (about 170 ms → under 1 ms in a 60k-book category; query example in the plugin guide)
 - (perf) 홈 "최근 추가"(일반 사용자): 권한 있는 카테고리마다 최근 책만 골라 합쳐서, 볼 수 있는 책 전체를 읽던 문제 해결(9.2만 권 MariaDB 약 300ms → 20ms) | Home "recently added" (non-admin users): takes the newest books of each permitted category and merges them instead of reading every visible book (about 300 ms → 20 ms with 92k books on MariaDB)

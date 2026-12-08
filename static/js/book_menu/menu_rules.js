@@ -35,7 +35,7 @@ export function isLazyScanAllowed(user, libraryType) {
 
 /**
  * 메뉴 대상(target)과 환경(env)으로 항목별 표시 상태를 계산한다.
- * target: { isVolumeDetail, selectedBooks, seriesName, markUnreadScope, libraryId, fileFormat, bookCount, hasProgress }
+ * target: { isVolumeDetail, selectedBooks, seriesName, markUnreadScope, libraryId, fileFormat, bookCount, hasProgress, isCompleted }
  * env: { lazyScanAllowed, diagnoseAllowed, listenable, ttsPregenEnabled, isVideoLibrary, metaSearchAvailable(true|false|null),
  *        epaperWebDevice(모델 id 또는 ''), libraryType, downloadAllowed }
  * 반환: { title, items: { [elementId]: { visible?, action?, iconClass?, iconColor?, labelKey?, labelFallback?, labelText?, setI18n? } } }
@@ -98,24 +98,26 @@ export function computeBookMenuState(target, env = {}) {
     labelVars: { count },
   };
 
-  // 다중 선택이거나 영상 강좌(완독 처리 인프라 없음)일 때는 항상 "읽지 않음" 액션만 노출.
-  // 그 외 단일 대상은 현재 읽음 진행 여부(hasProgress)를 보고 "읽음/읽지 않음"을 토글.
+  // 읽음/읽지 않음. 다중 선택이나 영상 강좌(완독 처리 인프라 없음)는 "읽지 않음"만.
+  // 단일 대상: 안 읽은 것 → "완독"만, 완독한 것 → "읽지 않음"만,
+  // 읽던 권(isCompleted === false가 명시된 개별 권) → 둘 다. 시리즈 카드는 안 읽은 경우만 "완독"
+  // (읽던 시리즈의 일괄 완독은 상세 화면 [모두 완독처리]가 맡는다).
   const isSeries = target?.markUnreadScope === 'series';
-  if (!isMulti && !env.isVideoLibrary && target?.hasProgress === false) {
-    items['ctx-unread-book'] = {
-      action: 'mark-read', iconClass: 'lc lc-eye', iconColor: '#22c55e',
-      labelKey: isSeries ? 'context_menu.mark_series_as_read' : 'context_menu.mark_as_read',
-      labelFallback: isSeries ? '이 시리즈 전체를 읽은 상태로 변경 (완독)' : '읽은 상태로 변경 (완독)',
-    };
-  } else {
-    items['ctx-unread-book'] = isMulti
-      ? { action: 'mark-unread', iconClass: 'lc lc-eye-off', iconColor: '#ef4444',
-          labelText: `선택한 ${count}개 작품을 읽지 않은 상태로 변경 (0%)`,
-          labelKey: 'context_menu.mark_multi_as_unread', labelVars: { count } }
-      : { action: 'mark-unread', iconClass: 'lc lc-eye-off', iconColor: '#ef4444',
-          labelKey: isSeries ? 'context_menu.mark_series_as_unread' : 'context_menu.mark_as_unread',
-          labelFallback: isSeries ? '이 시리즈 전체를 읽지 않은 상태로 변경 (0%)' : '읽지 않은 상태로 변경 (0%)' };
-  }
+  const singleReadable = !isMulti && !env.isVideoLibrary;
+  const isUnread = singleReadable && target?.hasProgress === false;
+  const isInProgressBook = singleReadable && !isSeries && target?.hasProgress === true && target?.isCompleted === false;
+  items['ctx-read-book'] = {
+    visible: isUnread || isInProgressBook,
+    labelKey: isSeries ? 'context_menu.mark_series_as_read' : 'context_menu.mark_as_read',
+    labelFallback: isSeries ? '이 시리즈 전체를 읽은 상태로 변경 (완독)' : '읽은 상태로 변경 (완독)',
+  };
+  items['ctx-unread-book'] = isMulti
+    ? { visible: true, action: 'mark-unread',
+        labelText: `선택한 ${count}개 작품을 읽지 않은 상태로 변경 (0%)`,
+        labelKey: 'context_menu.mark_multi_as_unread', labelVars: { count } }
+    : { visible: !isUnread, action: 'mark-unread',
+        labelKey: isSeries ? 'context_menu.mark_series_as_unread' : 'context_menu.mark_as_unread',
+        labelFallback: isSeries ? '이 시리즈 전체를 읽지 않은 상태로 변경 (0%)' : '읽지 않은 상태로 변경 (0%)' };
 
   // 메타정보 검색: 활성 검색 플러그인이 있을 때만. 아직 모르면(null) 건드리지 않는다(비동기로 채움).
   items['ctx-search-meta-book'] = {

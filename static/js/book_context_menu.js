@@ -262,7 +262,9 @@ function resolveBookContextTarget(event) {
   const hasProgress = card.dataset?.hasProgress !== undefined
     ? card.dataset.hasProgress === '1'
     : (card.dataset?.isCompleted === '1' || Number(card.dataset?.pagesRead || 0) > 0);
-  return { id: parsedId, title, isVolumeDetail, markUnreadScope, seriesName, libraryId, coverAlign, bookCount, fileFormat, hasProgress };
+  // 완독 여부를 모르는 카드(속성 없음)는 undefined로 두어 읽던 권용 "완독" 항목을 띄우지 않는다
+  const isCompleted = card.dataset?.isCompleted === undefined ? undefined : card.dataset.isCompleted === '1';
+  return { id: parsedId, title, isVolumeDetail, markUnreadScope, seriesName, libraryId, coverAlign, bookCount, fileFormat, hasProgress, isCompleted };
 }
 
 // 카드별 개별 바인딩 누락/재렌더 타이밍 이슈가 있어도 우클릭 메뉴를 보장한다.
@@ -295,6 +297,7 @@ document.addEventListener('contextmenu', (event) => {
     bookCount: target.bookCount,
     fileFormat: target.fileFormat,
     hasProgress: target.hasProgress,
+    isCompleted: target.isCompleted,
     selectedBooks,
   });
 }, true);

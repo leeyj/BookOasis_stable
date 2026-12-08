@@ -254,6 +254,7 @@ export function createBookCard(item, options = {}) {
   card.dataset.markUnreadScope = options.markUnreadScope || 'book';
   // 도서 메뉴에서 "읽지 않은 상태로 변경"/"읽은 상태로 변경" 라벨을 토글하는 데 사용
   card.dataset.hasProgress = (readingIsComplete || pagesRead > 0) ? '1' : '0';
+  card.dataset.isCompleted = readingIsComplete ? '1' : '0';
   card.dataset.seriesName = rawSeriesName;
   card.dataset.libraryId = item.library_id ?? '';
   card.dataset.bookCount = parseInt(item.book_count, 10) || 1;
@@ -524,6 +525,7 @@ export function createBookCard(item, options = {}) {
         libraryId: item.library_id ?? null,
         fileFormat: fmt,
         hasProgress: readingIsComplete || pagesRead > 0,
+        isCompleted: readingIsComplete,
       });
     }
   };
@@ -550,6 +552,7 @@ export function createBookCard(item, options = {}) {
             libraryId: item.library_id ?? null,
             fileFormat: fmt,
             hasProgress: readingIsComplete || pagesRead > 0,
+            isCompleted: readingIsComplete,
           });
         }
       });

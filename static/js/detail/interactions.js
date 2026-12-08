@@ -211,7 +211,7 @@ export function bindDetailInteractions() {
     if (typeof window.handleLongPressTouchStart === 'function') {
       window.handleLongPressTouchStart(event, (x, y) => {
         if (typeof window.showBookContextMenu === 'function') {
-          window.showBookContextMenu(x, y, bookId, title, true, { coverAlign, fileFormat, hasProgress });
+          window.showBookContextMenu(x, y, bookId, title, true, { coverAlign, fileFormat, hasProgress, isCompleted });
         }
       });
     }
