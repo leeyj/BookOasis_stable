@@ -48,7 +48,8 @@ function updateCancelScanVisibility(type) {
       const running = data.raw_status?.running;
       const taskType = running?.type || running?.task_type;
       const kwargs = running?.kwargs || {};
-      const isThisLibraryScanning = ['library_scan', 'cover_scan'].includes(taskType)
+      // 표지 스캔(cover_scan)은 중단을 지원하지 않으므로 메뉴를 보이지 않는다.
+      const isThisLibraryScanning = taskType === 'library_scan'
         && String(kwargs.db_type || 'general') === dbType
         && String(kwargs.library_id ?? '') === libraryId;
 

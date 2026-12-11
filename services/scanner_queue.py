@@ -46,9 +46,8 @@ def _is_library_pending_delete(kwargs):
     return not lib or bool(int(lib.get('pending_delete') or 0))
 
 
-class ScanCancelledError(Exception):
-    """사용자가 실행 중인 태스크에 취소를 요청하여 안전 중단되었음을 나타내는 신호용 예외"""
-    pass
+# 엔진/스캔 래퍼도 던지므로 가벼운 공용 모듈에 둔다. 기존 import 경로(services.scanner_queue)는 유지.
+from utils.scan_cancel import ScanCancelledError  # noqa: E402,F401
 
 class ScannerQueue:
     _instance = None
@@ -389,6 +388,7 @@ def run_scanner_worker_loop():
             # 3. 작업 유형별 실행 분기
             error_message = None
             cancelled = False
+            cancel_data_changed = False
             # 작업 결과 요약(새 도서 수/에러 수 등) - scan_history.result_summary로 남아 알림센터 "최근 완료"에 쓰인다.
             result_summary = None
             try:
@@ -412,6 +412,7 @@ def run_scanner_worker_loop():
                         sq.log(error_message)
                 except ScanCancelledError as cancel_err:
                     cancelled = True
+                    cancel_data_changed = getattr(cancel_err, 'data_changed', True)
                     sq.log(f"🛑 Task cancelled by user request: key={task_key}, type={task_type}, id={task_id} ({cancel_err})")
                 except Exception as work_err:
                     import traceback
@@ -448,7 +449,10 @@ def run_scanner_worker_loop():
                 sq.log(f"Task result update done: key={task_key}, type={task_type}, id={task_id}")
 
             # 다중 선택 스캔은 일부 항목이 실패해도 앞서 처리된 권의 DB 변경을 반영해야 한다.
-            if (not error_message or task_type == 'batch_book_scan') and not cancelled:
+            # 중단된 카테고리 스캔도 중단 전까지 등록한 도서가 있으면 캐시/요약 갱신은 한다
+            # (VFS 갱신·폴더 목록 수집 중에 멈춘 경우는 바뀐 것이 없어 건너뛴다).
+            cancelled_with_writes = cancelled and task_type == 'library_scan' and cancel_data_changed
+            if ((not error_message or task_type == 'batch_book_scan') and not cancelled) or cancelled_with_writes:
                 # 스캔 완료 시 신규 추가 도서 대시보드 캐시 무효화
                 try:
                     from utils.redis_helper import redis_delete_pattern

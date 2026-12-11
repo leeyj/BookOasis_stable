@@ -353,6 +353,14 @@ def cancel_library_scan(library_id):
     db_type = request.form.get('type', 'general')
     try:
         from repositories.category_repository import CategoryRepository
+        from repositories.scanner_queue_repository import ScannerQueueRepository
+        from utils.scan_cancel import library_scan_task_key
+        # 카테고리 스캔은 대기열 워커로만 실행되므로 실행 중인 큐 작업이 기준이다. 표시는 그 행에 남긴다 -
+        # 스캔 시작 직전(DB 튜닝 대기)에는 scan_status가 곧 'scanning'으로 덮이지만, 이 표시는 작업이
+        # 끝날 때 행과 함께 사라져 다음 스캔에 남지 않는다.
+        if not ScannerQueueRepository.request_cancel_running_task(library_scan_task_key(db_type, library_id)):
+            # 이미 끝난 스캔에 'cancelling'을 쓰면 다음 스캔 전까지 그 상태로 남는다.
+            return jsonify({'success': False, 'error': _t('api.err_no_running_scan')}), 409
         CategoryRepository.update_library_scan_status(db_type, library_id, 'cancelling')
         return jsonify({'success': True, 'message': _t('api.msg_scan_cancelling')})
     except Exception as e:

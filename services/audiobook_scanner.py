@@ -1229,10 +1229,13 @@ def _hide_unmatched_missing(finder, library_path, library_id, db_type='audiobook
 
 
 @with_poster_fetch_scope
-def scan_audiobook_library(library_path, library_id=None, force=False):
+def scan_audiobook_library(library_path, library_id=None, force=False, cancel_watch=None):
     """
     상위 오디오북 라이브러리 디렉토리를 순회하며 모든 오디오북 폴더를 스캔합니다.
+    cancel_watch(utils.scan_cancel.LibraryScanCancelWatch): 전체 스캔만 넘긴다. 중단되면 ScanCancelledError를
+    올리고, 순회를 끝내지 않았으므로 사라진 책 숨김은 하지 않는다(처리한 폴더는 이미 저장돼 있다).
     """
+    from utils.scan_cancel import ScanCancelledError
     if not os.path.exists(library_path):
         print(f"[AudiobookScanner Error] Library path does not exist: {library_path}")
         return 0
@@ -1271,7 +1274,14 @@ def scan_audiobook_library(library_path, library_id=None, force=False):
     )
 
     # 라이브러리 디렉터리 내 하위 디렉터리들을 오디오북 단위로 탐색
+    cancelled_by = None
     for root, dirs, files in os.walk(library_path):
+        if cancel_watch is not None:
+            try:
+                cancel_watch.check('audiobook folder processing')
+            except ScanCancelledError as cancel_err:
+                cancelled_by = cancel_err
+                break
         # audio.json 파일이 존재하거나 오디오 파일이 있는 최하위 디렉토리 감지
         has_audio_json = 'audio.json' in files
         has_audio_files = any(f.lower().endswith(AUDIO_EXTENSIONS) for f in files)
@@ -1320,6 +1330,13 @@ def scan_audiobook_library(library_path, library_id=None, force=False):
                 dirs.clear()
             else:
                 errors += 1
+
+    if cancelled_by is not None:
+        # 이미 등록한 새 책은 알린다 - 다음 스캔에선 기존 책으로 보여 이벤트가 다시 나가지 않는다.
+        _dispatch_audiobook_new_items_events(library_id, new_items)
+        print(f"[AudiobookScanner][LIBRARY_SCAN_CANCELLED] library_id={library_id} processed={count} skipped={skipped} "
+              f"changed={changed} moved={moved} errors={errors} elapsed_sec={time.perf_counter() - library_started_at:.3f}")
+        raise cancelled_by
 
     hidden = _hide_unmatched_missing(moved_finder, library_path, library_id)
 

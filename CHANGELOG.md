@@ -1,4 +1,11 @@
 # CHANGELOG
+## v3.2.6
+- (fix) 카테고리 스캔 중단이 바로 멈추지 않던 문제: 중단을 감지해도 남은 폴더를 모두 처리한 뒤 끝났고(원격은 수십 분~수 시간), 재스캔·폴더 목록 수집·VFS 갱신 중에는 거의 감지하지 못함. 이제 2초 안에 감지하고 처리 중인 폴더만 마친 뒤 멈춤(처리한 폴더는 다음 스캔이 이어서 진행), 대기열 기록도 "취소됨" | Category scan cancel did not stop promptly: after detecting it the scan still processed every remaining folder (tens of minutes to hours on remote mounts), and rescans, folder listing and VFS refresh rarely noticed it. Cancel is now seen within 2 s and the scan stops after the folder in progress (finished folders resume on the next scan); the queue records it as cancelled
+- (fix) 오디오북·영상 강좌 카테고리도 스캔 중단 지원: 전에는 스캔이 시작되면 중단을 무시하고 끝까지 돌았음. 멈추면 사라진 항목 숨김은 하지 않음(목록을 끝까지 보지 않았으므로) | Audiobook and video-course categories now honour "Cancel scan": once the scan had started it used to run to the end. A cancelled scan does not hide missing items, since it did not see the whole folder list
+- (fix) 스캔이 끝난 뒤 누른 "스캔 중단"이 카테고리를 "중단 중" 상태로 남기던 문제: 실행 중인 스캔이 없으면 그렇다고 알림 | Pressing "Cancel scan" after the scan had already finished left the category in the "cancelling" state; it now reports that no scan is running
+- (fix) 카테고리 경로를 바꾸거나 뺀 뒤 옛 경로의 도서가 남던 문제: 옛 경로 파일이 그대로 있으면 "대량 사라짐"으로 보류되고 알림의 휴지통 이동·7일 비우기도 되돌렸음. 이제 경로 밖 도서는 스캔 때 휴지통으로 가고(7일 뒤 삭제, 드라이브 파일은 그대로), 수정 화면에서 빠지는 경로를 알려 줌 | Books from a category path that was changed or removed stayed listed: with the old files still present the scan held them as "mass missing", and both the alert's move-to-trash and the 7-day purge restored them. Books outside the category paths now go to the trash on the next scan (deleted after 7 days; drive files untouched), and the edit form lists the paths being removed
+- (change) 표지 스캔 중에는 카테고리 메뉴에 "스캔 중단"을 보이지 않음(표지 스캔은 중단을 지원하지 않음) | The category menu no longer shows "Cancel scan" during a cover scan, which cannot be cancelled
+
 ## v3.2.5
 - (feat) 도서 메뉴(우클릭·길게 누르기): 읽던 권도 "읽은 상태로 변경 (완독)"으로 한 권만 완독 처리(전에는 안 읽은 권에만 나옴) | Book menu (right-click / long-press): in-progress books can now be marked finished one at a time ("Mark as Read" used to appear only for unread books)
 

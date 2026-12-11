@@ -122,6 +122,8 @@ export function triggerAddLibrary() {
   }
   form.reset();
   document.getElementById('library-form-id').value = '';
+  const addPathEl = document.getElementById('library-form-path');
+  if (addPathEl) addPathEl.dataset.originalPath = '';
   populateLibraryGroupSelect('');
   populateContentKindSelect('');
   const remoteEl = document.getElementById('library-form-remote');
@@ -250,7 +252,10 @@ export async function triggerEditLibrary() {
   populateContentKindSelect(libraryItem?.dataset?.contentKind || '');
   
   const pathVal = libraryItem?.dataset?.path || '';
-  document.getElementById('library-form-path').value = pathVal;
+  const pathEl = document.getElementById('library-form-path');
+  pathEl.value = pathVal;
+  // 저장할 때 빠진 경로를 알리려고 원래 값을 둔다.
+  pathEl.dataset.originalPath = pathVal;
 
   const isRemoteVal = libraryItem?.dataset?.remote || '0';
   const remoteEl = document.getElementById('library-form-remote');
@@ -550,6 +555,18 @@ export async function submitLibraryForm(event) {
 
   const id = formData.get('id');
   const isEdit = !!id;
+
+  // 경로를 빼거나 바꾸면 그 경로의 도서는 다음 스캔(저장 직후)에서 휴지통으로 간다 - 저장 전에 알린다.
+  if (isEdit) {
+    const normPath = (p) => p.trim().replace(/[\\/]+$/, '');
+    const original = String(document.getElementById('library-form-path')?.dataset?.originalPath || '')
+      .replace(/\r/g, '').split('\n').map(normPath).filter(Boolean);
+    const kept = new Set(targetPaths.map(normPath));
+    const removed = original.filter(p => !kept.has(p));
+    if (removed.length && !confirm(i18n.t('category.path_removed_confirm', { paths: removed.join('\n') }))) {
+      return;
+    }
+  }
 
   try {
     const submitBtn = document.getElementById('library-form-submit-btn');

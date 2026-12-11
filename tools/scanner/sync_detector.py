@@ -3,12 +3,22 @@ import os
 import datetime
 
 from database import is_mariadb_mode as _is_mariadb_mode
+from tools.scanner.path_utils import library_scan_roots, path_under_roots
 
 def _normalize_path(path):
     if not path:
         return ""
     # 윈도우/리눅스 경로 구분자 차이를 통일하기 위해 백슬래시를 슬래시로 변환 및 양끝 공백 제거
     return path.replace('\\', '/').strip()
+
+def _library_roots_by_id(cursor, ph, library_ids):
+    """library_id -> canonical category roots (same DB as the books)."""
+    ids = [i for i in library_ids if i is not None]
+    if not ids:
+        return {}
+    cursor.execute(f"SELECT id, physical_path FROM libraries WHERE id IN ({','.join([ph] * len(ids))})", tuple(ids))
+    return {row['id']: library_scan_roots(row['physical_path'] or '') for row in cursor.fetchall()}
+
 
 def _is_imgdir_virtual_path(path):
     return bool(path and path.lower().endswith('__folder__.imgdir'))
@@ -165,7 +175,7 @@ def handle_deleted_books(cursor, db_books, deleted_paths, target_paths, found_fi
     try:
         cutoff = (datetime.datetime.now() - datetime.timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
         cursor.execute(f"""
-            SELECT id, cover_image, file_path FROM books
+            SELECT id, cover_image, file_path, library_id FROM books
             WHERE COALESCE(is_deleted, 0) = 1
               AND deleted_at <= {ph}
         """, (cutoff,))
@@ -174,9 +184,13 @@ def handle_deleted_books(cursor, db_books, deleted_paths, target_paths, found_fi
         # 이 비우기는 스캔 범위/라이브러리와 무관하게 DB 전체에 적용된다. 그 사이 파일이 다시
         # 나타났는데(다른 부분 스캔이 막 처리 중일 수도 있음) 여기서 row를 지워버리면, 그 스캔의
         # UPDATE가 0 rows로 끝나 도서가 DB에서 통째로 사라진다. 실제 파일이 있으면 지우지 않고 복구한다.
+        # 단, 그 도서의 카테고리 경로 안에 있을 때만이다 - 경로를 빼거나 바꿔 카테고리에서 빠진 도서는
+        # 파일이 그대로 있어도 되살리면 안 된다(예전엔 7일마다 휴지통 → 복구가 반복됐다).
+        roots_by_library = _library_roots_by_id(cursor, ph, {r['library_id'] for r in old_deleted_rows})
         reappeared_ids = [
             r['id'] for r in old_deleted_rows
             if r['file_path'] and not r['file_path'].startswith(('gdrive:', 'gdrive://'))
+            and path_under_roots(r['file_path'], roots_by_library.get(r['library_id'], []))
             and os.path.exists(r['file_path'])
         ]
         if reappeared_ids:

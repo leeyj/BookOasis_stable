@@ -519,12 +519,14 @@ def scan_and_save_video_folder(folder_path, library_id=None):
 
 
 @with_poster_fetch_scope
-def scan_video_library(library_path, library_id=None, force=False):
+def scan_video_library(library_path, library_id=None, force=False, cancel_watch=None):
     """
     상위 비디오 라이브러리 디렉토리를 순회하며 모든 강좌(코스) 폴더를 스캔합니다.
     오디오북과 동일하게 "폴더 하나 = 강좌 하나" 규칙을 적용합니다
     (강좌 폴더를 찾으면 그 하위 디렉터리는 더 이상 내려가지 않음).
+    cancel_watch: 전체 스캔만 넘긴다. 중단되면 ScanCancelledError를 올리고 사라진 강좌 숨김은 하지 않는다.
     """
+    from utils.scan_cancel import ScanCancelledError
     if not os.path.exists(library_path):
         print(f"[VideoScanner Error] Library path does not exist: {library_path}")
         return 0
@@ -559,7 +561,14 @@ def scan_video_library(library_path, library_id=None, force=False):
         f"library_path={library_path}"
     )
 
+    cancelled_by = None
     for root, dirs, files in os.walk(library_path):
+        if cancel_watch is not None:
+            try:
+                cancel_watch.check('video folder processing')
+            except ScanCancelledError as cancel_err:
+                cancelled_by = cancel_err
+                break
         has_video_files = any(f.lower().endswith(VIDEO_EXTENSIONS) for f in files)
 
         if has_video_files:
@@ -590,6 +599,12 @@ def scan_video_library(library_path, library_id=None, force=False):
                 dirs.clear()
             else:
                 errors += 1
+
+    if cancelled_by is not None:
+        print(f"[VideoScanner][LIBRARY_SCAN_CANCELLED] library_id={library_id} processed={count} skipped={skipped} "
+              f"changed={changed} moved={moved} errors={errors} "
+              f"elapsed_ms={int((time.perf_counter() - library_started_at) * 1000)}")
+        raise cancelled_by
 
     hidden = _hide_unmatched_missing(moved_finder, library_path, library_id,
                                      db_type='video', repo=VideoRepository, log_prefix='VideoScanner')
@@ -749,9 +764,11 @@ def _poster_kind(poster):
 
 
 @with_poster_fetch_scope
-def scan_video_library_gdrive(share_url, library_id=None, force=False):
+def scan_video_library_gdrive(share_url, library_id=None, force=False, cancel_watch=None):
     """구글 드라이브 공유 링크 영상 카테고리 스캔(등록만). 카테고리의 rclone 리모트로 목록을 한 번 받고,
-    show.yaml/metadata.json은 메타 미러로, 포스터 이미지는 강좌마다 한 장만 받는다. 반환: 처리한 강좌 수."""
+    show.yaml/metadata.json은 메타 미러로, 포스터 이미지는 강좌마다 한 장만 받는다. 반환: 처리한 강좌 수.
+    cancel_watch: 전체 스캔만 넘긴다. 중단되면 ScanCancelledError를 올리고 사라진 강좌 숨김은 하지 않는다."""
+    from utils.scan_cancel import ScanCancelledError
     from utils.drive_helper import (extract_gdrive_folder_id, fetch_gdrive_folder_files_via_rclone,
                                     gdrive_meta_mirror_dir, refresh_gdrive_meta_mirror, GDRIVE_META_EXTENSIONS)
     from utils.gdrive_beta_log import beta_log
@@ -820,7 +837,14 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
 
     count = skipped = changed = errors = posters_filled = 0
     found = set()
+    cancelled_by = None
     for course_rel in sorted(courses, key=natural_sort_key):
+        if cancel_watch is not None:
+            try:
+                cancel_watch.check('video course processing')
+            except ScanCancelledError as cancel_err:
+                cancelled_by = cancel_err
+                break
         items = courses[course_rel]
         course_path = _gdrive_course_path(folder_id, course_rel)
         key = os.path.normpath(course_path)
@@ -853,6 +877,11 @@ def scan_video_library_gdrive(share_url, library_id=None, force=False):
         except Exception as err:
             errors += 1
             print(f"[VideoScanner ERROR] Failed to save gdrive video course {course_path}: {err}")
+
+    if cancelled_by is not None:
+        print(f"[VideoScanner][LIBRARY_SCAN_CANCELLED] library_id={library_id} processed={count} skipped={skipped} "
+              f"changed={changed} errors={errors} gdrive=1 elapsed_ms={int((time.perf_counter() - started) * 1000)}")
+        raise cancelled_by
 
     # 목록에서 사라진 강좌는 숨긴다(목록을 정상으로 받았을 때만, 한 번에 많이 사라지면 보류).
     missing = [r for r in folder_rows

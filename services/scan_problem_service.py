@@ -304,11 +304,19 @@ def confirm_trash(group_key):
     # 루트가 다시 끊겼으면 아무것도 하지 않는다 (안전장치는 끌 수 없다).
     with database.connection(db_type) as conn:
         cursor = conn.cursor()
-        roots_ok, _failures = check_roots(_library_roots(cursor, int(library_id), []))
+        raw_roots = _library_roots(cursor, int(library_id), [])
+        roots_ok, _failures = check_roots(raw_roots)
     if not roots_ok:
         raise RuntimeError('카테고리 루트에 접근할 수 없어 휴지통 이동을 하지 않았습니다.')
+    # 카테고리 경로 밖의 도서(경로를 빼거나 바꿈)는 파일이 있어도 옮긴다 - 일시 장애가 아니라 빠진 것이다.
+    from tools.scanner.path_utils import library_scan_roots, path_under_roots
+    scan_roots = library_scan_roots(raw_roots)
+
+    def _gone_from_category(path):
+        return bool(scan_roots) and not path_under_roots(path, scan_roots)
+
     still_missing = [r for r in rows if str(r['target_id']).isdigit() and r.get('target_path')
-                     and not _path_present_now(r['target_path'])]
+                     and (_gone_from_category(r['target_path']) or not _path_present_now(r['target_path']))]
     reappeared = [r for r in rows if r not in still_missing]
     trash_ids = [int(r['target_id']) for r in still_missing]
     if trash_ids:

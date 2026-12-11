@@ -23,12 +23,13 @@ from services.webhook_dispatcher import build_book_event_payload, dispatch_stand
 from services.metadata_factory import MetadataFactory
 from utils.drive_helper import is_remote_path
 from tools.scanner.memory_helper import check_memory_exceeded
-from tools.scanner.path_utils import canonical_path, join_canonical
+from tools.scanner.path_utils import canonical_path, join_canonical, library_scan_roots, path_under_roots
 from tools.scanner.db_writer import update_book_metadata, insert_new_book_v2, save_book_offsets, bulk_update_books, bulk_insert_books, bulk_save_book_offsets
 from tools.scanner.tasks import process_folder_task, process_folder_covers, SUPPORTED_FORMATS, SUPPORTED_IMAGE_FORMATS, IMGDIR_VIRTUAL_FILENAME
 from utils.library_scan_progress import LibraryScanProgress, count_scan_units
 from tools.scanner.folder_image import clear_folder_listing_cache
 from tools.scanner.sync_detector import detect_and_handle_book_movement, handle_deleted_books
+from utils.scan_cancel import LibraryScanCancelWatch, ScanCancelledError
 
 MAX_SCANNER_THREADS = 4
 DB_DIR = os.path.join(MEDIA_SERVER_DIR, 'db')
@@ -205,6 +206,14 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
         if scanned_folders:
             print(f"[Scanner-Progress] 🔄 Previous scan progress detected ({len(scanned_folders)}folders completed). Resuming scan.")
 
+    # 사용자 중단 요청 감시. 부분 경로 스캔(scan-path)은 짧고, 같은 카테고리의 전체 스캔에 보낸
+    # 중단 요청을 대신 소비하면 안 되므로 보지 않는다.
+    cancel_watch = None if path_scope else LibraryScanCancelWatch(db_type, library_id)
+
+    def check_cancel(where, data_changed=True):
+        if cancel_watch is not None:
+            cancel_watch.check(where, data_changed=data_changed)
+
     # 1. Traverse physical folder tree and pre-collect file list
     tasks = []
     found_file_paths = set()
@@ -246,6 +255,7 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
             gdrive_meta_dirs = {}
             print(f"[Scanner] gdrive remote '{gdrive_view_remote}' is configured - listing/metadata via rclone, no Range offsets.")
     for t_path in target_paths:
+        check_cancel('folder listing', data_changed=False)
         if is_gdrive_url(t_path):
             print(f"[Scanner] Starting scan of a Google Drive remote link category: {t_path}")
             from utils.drive_helper import fetch_gdrive_folder_files, extract_gdrive_folder_id, encode_gdrive_file_id, drive_modtime_epoch
@@ -353,6 +363,8 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
             print(f"[Scanner] Warning: Path does not exist, skipping: {t_path}")
             continue
         for root, dirs, files in os.walk(t_path, onerror=_walk_onerror):
+            # 원격 마운트의 큰 카테고리는 이 순회만 수십 분 걸린다 - 여기서도 중단 요청을 본다.
+            check_cancel('folder listing', data_changed=False)
             root = canonical_path(root)
             progress.folder_visited()
 
@@ -389,6 +401,9 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
                 
             tasks.append((root, files, t_path, None))
 
+    # 이동/삭제 감지는 DB를 바꾸므로 시작 전에 한 번 더 본다.
+    check_cancel('before move detection', data_changed=False)
+
     # 순회가 부분 실패한 경우 삭제/이동 동기화를 건너뛰어 오탐 soft-delete를 방지한다.
     if traversal_errors:
         print(
@@ -400,6 +415,24 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
         # ── [Book movement detection and history preservation layer - pre-process before thread execution] ──
         deleted_paths = detect_and_handle_book_movement(cursor, db_books, found_file_paths, db_meta_full, db_offsets_cached)
         _commit_with_retry(conn, 'pre-move-detection')
+
+    # 카테고리 경로 밖에 있는 도서 = 경로를 빼거나 바꿔서(등록 실수 정정 등) 카테고리에서 빠진 도서.
+    # 파일은 그대로 있으므로 "파일이 사라졌다"로 다루면 안 된다: 대량 사라짐 보류에 걸리고, 그 카드의
+    # 휴지통 이동과 7일 비우기는 "파일이 있으면 장애로 보고 되돌린다"라서 영영 남았다.
+    # 이동 감지 뒤에 가르므로 새 경로에 같은 파일이 있으면 읽기 기록은 그대로 이어진다.
+    # 부분 경로 스캔은 그 하위만 보므로 해당 없다.
+    out_of_scope_paths = set()
+    gate_books = db_books
+    if deleted_paths and not path_scope:
+        scan_roots = library_scan_roots(target_paths)
+        if scan_roots:
+            out_of_scope_paths = {p for p in deleted_paths if not path_under_roots(p, scan_roots)}
+            if out_of_scope_paths:
+                gate_books = {k: v for k, v in db_books.items() if path_under_roots(k, scan_roots)}
+                print(f"[Scanner-DB] {len(out_of_scope_paths)} book(s) are outside the category paths "
+                      f"(path removed or changed) - trashed without the mass-missing hold "
+                      f"(books already in the trash keep their trash date) "
+                      f"db={db_type} library_id={library_id} roots={scan_roots}")
 
     # 폴더별 도서 파일 수로 전체 처리량을 확정해 진행률의 분모로 쓴다.
     progress_units = {}
@@ -751,7 +784,24 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
         for fut in as_completed(futures):
             if stop_requested:
                 print("[Scanner] ⚠️ Scan stop request (SIGTERM/SIGINT) detected. Leaving the loop, writing only the changes so far to the DB and finishing.")
+                # 모든 폴더를 미리 submit 했으므로 버리지 않으면 with 블록 종료(shutdown(wait=True))가
+                # 남은 폴더를 전부 처리할 때까지 기다린다.
+                executor.shutdown(wait=False, cancel_futures=True)
                 break
+            # 중단 확인은 루프 맨 앞에서 한다: 아래의 "변경 없음" continue 뒤에 두면 재스캔에서는
+            # 거의 확인하지 않았다.
+            try:
+                check_cancel('folder processing')
+            except ScanCancelledError:
+                # 아직 시작하지 않은 폴더 작업을 버린다 - 실행 중인 폴더(최대 스레드 수)만 마저 끝난다.
+                executor.shutdown(wait=False, cancel_futures=True)
+                print(f"[Scanner-Cancel] 🛑 Aborting scan. (Completed folders: {processed_folders_count} folders)")
+                log_pool_stats('cancel-abort')
+                # 지금까지 처리한 폴더는 저장해 두면(scanner_progress) 다음 스캔이 이어서 진행한다.
+                if not flush_pending_data():
+                    raise RuntimeError('Scanner flush failed while processing cancel request.')
+                cleanup_jsonl_file()
+                raise
             root_folder = futures[fut]
             # 결과 처리 방식(변경 없음 건너뜀/정상/예외)과 상관없이 이 폴더는 처리가 끝났다.
             progress.finish(root_folder)
@@ -869,54 +919,6 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
             if processed_folders_count % 50 == 0:
                 gc.collect()
 
-            # Detect manual cancel (abort) request and exit
-            # [버그수정] 장기 conn은 WAL 스냅샷 격리로 인해 다른 세션의 COMMIT을 읽지 못함.
-            # 취소 상태 확인만 독립 커넥션으로 조회하여 항상 최신 상태를 반영한다.
-            if processed_folders_count % 3 == 0:
-                is_cancelled = False
-                _cancel_conn = None
-                try:
-                    # 중단 표시(libraries.scan_status)는 카테고리가 속한 DB에, 큐(scanner_tasks)는 general에 있다.
-                    _status_conn = database.get_connection(db_type)
-                    try:
-                        _status_cur = _status_conn.cursor()
-                        _status_cur.execute("SELECT scan_status FROM libraries WHERE id = ?", (library_id,))
-                        status_row = _status_cur.fetchone()
-                        if status_row and status_row['scan_status'] == 'cancelling':
-                            is_cancelled = True
-                    finally:
-                        try:
-                            _status_conn.close()
-                        except Exception:
-                            pass
-
-                    if not is_cancelled:
-                        _cancel_conn = database.get_connection('general')
-                        _cancel_cur = _cancel_conn.cursor()
-                        task_key = f"library_scan_{db_type}_{library_id}"
-                        _cancel_cur.execute("SELECT status FROM scanner_tasks WHERE task_key = ? AND status = 'cancelled'", (task_key,))
-                        if _cancel_cur.fetchone():
-                            is_cancelled = True
-                except Exception as _e:
-                    print(f"[Scanner-Cancel] ⚠️ Error while checking cancel state (ignored, continuing): {_e}")
-                finally:
-                    if _cancel_conn:
-                        try:
-                            _cancel_conn.close()
-                        except Exception:
-                            pass
-
-                if is_cancelled:
-                    print(f"[Scanner-Cancel] 🛑 Safely aborting scan due to user cancel request. (Completed folders: {processed_folders_count} folders)")
-                    log_pool_stats('cancel-abort')
-                    if not flush_pending_data():
-                        raise RuntimeError('Scanner flush failed while processing cancel request.')
-                    cursor.execute("UPDATE libraries SET scan_status = 'ready' WHERE id = ?", (library_id,))
-                    _commit_with_retry(conn, 'cancel-status-update')
-                    conn.close()
-                    cleanup_jsonl_file()
-                    return
-
             # Self-exit for real-time OOM prevention
             if check_memory_exceeded(db_type=db_type):
                 print(f"[Scanner-Memory] 🛑 Emergency pause due to memory limit. (Progress: {processed_folders_count} folders applied)")
@@ -975,15 +977,18 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
     # 문제 기록은 general DB에 쓰므로(SQLite면 같은 파일일 수 있음) 열린 쓰기 트랜잭션 없이 판단한다.
     _commit_with_retry(conn, 'pre-deletion-gate')
     from services import scan_problem_service
+    # 대량 사라짐 판정은 카테고리 경로 안의 도서로만 한다(경로 밖 도서는 위에서 따로 가름).
+    in_scope_deleted_paths = set(deleted_paths) - out_of_scope_paths
     deletion_ok, deletion_held, newly_missing_paths = scan_problem_service.gate_deletions(
-        cursor, db_type, library_id, deleted_paths, db_books, target_paths, len(found_file_paths)
+        cursor, db_type, library_id, in_scope_deleted_paths, gate_books, target_paths, len(found_file_paths)
     )
     # 휴지통 이동 자체는 기존과 같은 목록(deleted_paths)으로 한다 - 문제 기록만 새로 사라진 도서로 남긴다.
     trashed_paths = set(newly_missing_paths) if deletion_ok else set()
     print(f"[Scanner-DB] Deletion sync begin db={db_type} library_id={library_id} held={deletion_held}")
     if deletion_held == 'root':
         print(f"[Scanner-DB] Deletion sync skipped (library root unreachable) db={db_type} library_id={library_id}")
-    elif not handle_deleted_books(cursor, db_books, set(deleted_paths) if deletion_ok else set(), target_paths, found_file_paths):
+    elif not handle_deleted_books(cursor, db_books, (in_scope_deleted_paths if deletion_ok else set()) | out_of_scope_paths,
+                                  target_paths, found_file_paths):
         print(f"[Scanner-DB] Deletion sync aborted db={db_type} library_id={library_id}")
         # 중단 전에 실행된 복구(다시 발견된 도서) UPDATE는 맞는 결과이므로 남긴다.
         _commit_with_retry(conn, 'deletion-sync-restore')

@@ -420,6 +420,10 @@ def run_scan_job(db_type, db_path, library_id, physical_path, force=False, initi
     
     # 큐 세부 진행 단계를 VFS 갱신 중으로 기록
     _update_task_stage(f"library_scan_{db_type}_{library_id}", 'vfs_refresh')
+
+    # 사용자 중단 요청 감시 (VFS 단계와 스캔 시작 전). 스캔 본체는 엔진이 같은 방식으로 본다.
+    from utils.scan_cancel import LibraryScanCancelWatch, ScanCancelledError, reset_scan_status_after_cancel
+    cancel_watch = LibraryScanCancelWatch(db_type, library_id)
     
     # VFS 캐시 사전 갱신 옵션 확인 및 수행
     vfs_refreshed_in_wrapper = False
@@ -511,16 +515,11 @@ def run_scan_job(db_type, db_path, library_id, physical_path, force=False, initi
                     if not rc_urls:
                         break
 
-                    # 중간에 스캔 취소가 요청되었는지 확인
-                    try:
-                        from repositories.scheduler_repository import SchedulerRepository
-                        scan_status = SchedulerRepository.get_library_scan_status(db_type, library_id)
-                        if scan_status == 'cancelling':
-                            print(f"[Scanner-Trigger] Scan cancellation detected during VFS refresh loop. Aborting VFS updates.")
-                            write_scan_log("Scan cancel detected. Stopping the VFS refresh.")
-                            break
-                    except Exception as e_status:
-                        print(f"[Scanner-Trigger WARNING] Failed to check status: {e_status}")
+                    # 중간에 스캔 취소가 요청되었는지 확인 - 감지하면 아래 스캔 시작 전 확인에서 끝낸다.
+                    if cancel_watch.requested():
+                        print(f"[Scanner-Trigger] Scan cancellation detected during VFS refresh loop. Aborting VFS updates.")
+                        write_scan_log("Scan cancel detected. Stopping the VFS refresh.")
+                        break
 
                     rel_paths = get_rclone_refresh_dirs(r_path)
                     print(f"[Scanner-Trigger] VFS cache update target folder candidates: {rel_paths}")
@@ -650,6 +649,10 @@ def run_scan_job(db_type, db_path, library_id, physical_path, force=False, initi
             f"Retry policy: mode={retry_policy_label}, attempts={max_scan_attempts}, waits={retry_wait_seconds}"
         )
 
+        # VFS 갱신 중이나 그 전(DB 튜닝 대기)에 들어온 중단 요청은 여기서 처리한다.
+        if cancel_watch.requested():
+            raise ScanCancelledError("사용자 요청으로 스캔이 중지되었습니다 (before scan).", data_changed=False)
+
         for attempt in range(1, max_scan_attempts + 1):
             try:
                 # 재시도는 스캔을 처음부터 다시 시작하므로 이전 시도의 진행 표시 상태를 비운다.
@@ -692,6 +695,17 @@ def run_scan_job(db_type, db_path, library_id, physical_path, force=False, initi
         write_scan_log(msg)
         # 알림센터 "최근 완료"용 결과 요약 (새 도서 수/에러 수) - 큐 워커가 scan_history에 남긴다.
         return result_summary
+    except ScanCancelledError as cancel_err:
+        # 중단은 실패가 아니다: 상태를 ready로 돌리고(last_scanned_at은 그대로) 큐 워커가 cancelled로 기록하게 올린다.
+        duration, _ = scan_elapsed(start_time)
+        try:
+            reset_scan_status_after_cancel(db_type, library_id)
+        except Exception as reset_err:
+            print(f"[Scanner-Trigger WARNING] Scan status reset after cancel failed: {reset_err}")
+        msg = f"Scan cancelled - DB={db_type}, LibraryID={library_id}, elapsed={duration:.2f}s ({cancel_err})"
+        print(f"[Scanner-Trigger] 🛑 {msg}")
+        write_scan_log(msg)
+        raise
     except Exception as e:
         # 3. 실패 시 'failed' 기록
         duration, _ = scan_elapsed(start_time)
