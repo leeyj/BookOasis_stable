@@ -4,6 +4,7 @@
 from flask import Response, jsonify, request
 from api.helpers.route_helpers import error_response
 
+from api.opds_common.permissions import feed_viewer, viewer_cache_tag
 from api.opds_common.xml import build_external_request_url, get_external_base_url
 
 from services.book_detail_service import BookDetailService
@@ -52,18 +53,29 @@ class AppOpdsHandlers:
         self._filter_supported_books = filter_supported_books
         self._enrich_books = enrich_books
 
+    def _viewer(self, is_adult: bool):
+        """(viewer, cache tag) for list feeds, or (None, None) when not authenticated."""
+        user = self._get_current_user(is_adult=is_adult)
+        if not user:
+            return None, None
+        viewer = feed_viewer(user)
+        return viewer, viewer_cache_tag(viewer)
+
     def handle_root_feed(self, is_adult: bool):
         if not self._check_auth_cached(is_adult=is_adult):
             return self._unauthorized()
+        viewer, tag = self._viewer(is_adult)
+        if viewer is None:
+            return self._unauthorized()
 
         db_type = 'adult' if is_adult else 'general'
-        cache_key = f"app_opds_root:{db_type}"
+        cache_key = f"app_opds_root:{db_type}:{tag}"
 
         cached_xml = self._get_cached_response(cache_key)
         if cached_xml is not None:
             return self._atom_response(cached_xml)
 
-        libs = get_library_list(db_type)
+        libs = get_library_list(db_type, viewer=viewer)
         urn_prefix = 'urn:app:adult' if is_adult else 'urn:app'
         entries = [
             {
@@ -207,17 +219,25 @@ class AppOpdsHandlers:
         if not self._check_auth_cached(is_adult=is_adult):
             return self._unauthorized()
 
+        viewer, tag = self._viewer(is_adult)
+        if viewer is None:
+            return self._unauthorized()
+
         db_type = 'adult' if is_adult else 'general'
-        cache_key = f"app_opds_library:{db_type}:{lib_id}"
+        cache_key = f"app_opds_library:{db_type}:{lib_id}:{tag}"
         cached_xml = self._get_cached_response(cache_key)
         if cached_xml is not None:
             return self._atom_response(cached_xml)
 
         if is_adult:
-            entries = get_series_entries('adult', lib_id, '/app-opds/adult/series', 'app:adult')
+            entries = get_series_entries('adult', lib_id, '/app-opds/adult/series', 'app:adult', viewer=viewer)
+        else:
+            entries = get_series_entries('general', lib_id, '/app-opds/series', 'app:general', viewer=viewer)
+        if entries is None:
+            return Response('not found', status=404, mimetype='text/plain')
+        if is_adult:
             xml = self._opds_xml('adult', 'Adult Library Series', entries, is_adult=True)
         else:
-            entries = get_series_entries('general', lib_id, '/app-opds/series', 'app:general')
             xml = self._opds_xml('general', 'Library Series', entries)
 
         self._set_cached_response(cache_key, xml)
@@ -229,16 +249,19 @@ class AppOpdsHandlers:
 
         # Flask가 경로를 이미 한 번 디코딩한다 - 다시 unquote하면 '100%AB' 같은 이름이 깨진다.
         resolved_series_name = '' if series_name == EMPTY_SERIES_TOKEN else series_name
+        viewer, tag = self._viewer(is_adult)
+        if viewer is None:
+            return self._unauthorized()
         db_type = 'adult' if is_adult else 'general'
         page, page_size, offset = self._get_page_params()
-        cache_key = f"app_opds_series:{db_type}:{lib_id}:{resolved_series_name}:{page}:{page_size}"
+        cache_key = f"app_opds_series:{db_type}:{lib_id}:{resolved_series_name}:{page}:{page_size}:{tag}"
         cached_xml = self._get_cached_response(cache_key)
         if cached_xml is not None:
             return self._atom_response(cached_xml)
         if is_adult:
-            entries, total = get_book_entries('adult', lib_id, resolved_series_name, '/app-opds/download/adult', 'app:adult', limit=page_size, offset=offset)
+            entries, total = get_book_entries('adult', lib_id, resolved_series_name, '/app-opds/download/adult', 'app:adult', limit=page_size, offset=offset, viewer=viewer)
         else:
-            entries, total = get_book_entries('general', lib_id, resolved_series_name, '/app-opds/download/general', 'app:general', limit=page_size, offset=offset)
+            entries, total = get_book_entries('general', lib_id, resolved_series_name, '/app-opds/download/general', 'app:general', limit=page_size, offset=offset, viewer=viewer)
 
         next_link = None
         if offset + page_size < total:
@@ -257,8 +280,9 @@ class AppOpdsHandlers:
         if not user:
             return self._unauthorized()
 
+        viewer = feed_viewer(user)
         db_type = 'adult' if is_adult else 'general'
-        cache_key = f"app_opds_special_{kind}:{db_type}"
+        cache_key = f"app_opds_special_{kind}:{db_type}:{viewer_cache_tag(viewer)}"
         if kind in ('read', 'favorite'):
             cache_key = f"{cache_key}:{user['id']}"
         cached_xml = self._get_cached_response(cache_key)
@@ -266,13 +290,13 @@ class AppOpdsHandlers:
             return self._atom_response(cached_xml)
 
         if kind == 'added':
-            entries = get_recently_added_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}')
+            entries = get_recently_added_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}', viewer=viewer)
             title = '신규 추가'
         elif kind == 'read':
-            entries = get_recently_read_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}', user_id=user['id'])
+            entries = get_recently_read_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}', user_id=user['id'], viewer=viewer)
             title = '최근 읽은 도서'
         elif kind == 'favorite':
-            entries = get_favorite_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}', user_id=user['id'])
+            entries = get_favorite_entries(db_type, f'/app-opds/download/{db_type}', f'app:{db_type}', user_id=user['id'], viewer=viewer)
             title = '즐겨찾기'
         else:
             return self._unauthorized()
@@ -315,13 +339,13 @@ class AppOpdsHandlers:
             entries, total = search_books_entries(
                 'adult', query, '/app-opds/download/adult', 'app:adult',
                 limit=page_size, offset=offset,
-                user_id=current_user['id'], role=current_user['role']
+                user_id=current_user['id'], role=current_user['role'], viewer=feed_viewer(current_user)
             )
         else:
             entries, total = search_books_entries(
                 'general', query, '/app-opds/download/general', 'app:general',
                 limit=page_size, offset=offset,
-                user_id=current_user['id'], role=current_user['role']
+                user_id=current_user['id'], role=current_user['role'], viewer=feed_viewer(current_user)
             )
 
         next_link = None

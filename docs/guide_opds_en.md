@@ -19,6 +19,7 @@ When attempting to connect, Basic Authentication using the **ID and password use
 > `http://<SERVER_IP_OR_DOMAIN>:5930/opds`
 * **Access Permission**: Accessible with any general user account registered in BookOasis.
 * **Download and page-view permission** (since 3.2.2): same as the web. Books outside the account's category permission cannot be downloaded (404); accounts without download permission, or books rated above the account's content rating, are refused (403). Comic page viewing (OPDS-PSE) checks category and rating only.
+* **List permission** (since 3.2.7): category, series and book lists, recently added, favorites, recently read and search follow the web's category permission. Books in categories outside the account's permission are left out of lists and covers. Applies to both `/opds` and `/app-opds`. Content rating is not applied to lists; it is checked on download and page view only.
 * **Provided Categories**:
   * Browse series by library
   * Recently Added books

@@ -38,6 +38,16 @@ def _get_series_index(db_type):
     return index_rows
 
 
+def _allowed_library_ids(db_type, user_id, role):
+    """Categories this user may see (same rule as the web list), or None for no limit (admin)."""
+    if role == 'admin':
+        return None
+    if not user_id:
+        return set()
+    from services.category_service import CategoryService
+    return {int(lib['id']) for lib in (CategoryService.get_libraries(db_type, user_id=user_id, role=role) or [])}
+
+
 def _to_card_item(row):
     return {
         'id': row['id'],
@@ -64,9 +74,14 @@ def _rank_candidates(target_tokens, candidates, token_field, exclude_series_name
     return [_to_card_item(row) for _, _, row in scored[:limit]]
 
 
-def _fallback_latest(db_type, library_id, exclude_series_names, limit):
+def _fallback_latest(db_type, library_id, exclude_series_names, limit, allowed=None):
     """장르/태그 정보가 없는 시리즈를 위한 폴백: 동일 카테고리(library)의 최신 등록 시리즈"""
     if library_id is None:
+        return []
+    try:
+        if allowed is not None and int(library_id) not in allowed:
+            return []
+    except (TypeError, ValueError):
         return []
     try:
         rows = BookRepository.get_latest_series_by_library(db_type, library_id, limit=limit + len(exclude_series_names) + 10)
@@ -84,8 +99,9 @@ def _fallback_latest(db_type, library_id, exclude_series_names, limit):
 
 class RecommendationService:
     @staticmethod
-    def get_similar_series(db_type, series_name, library_id=None, user_id=1, limit=RECOMMEND_LIMIT):
-        cache_key = f"cache:smart_rec:v3:{db_type}:{library_id}:{series_name}:{limit}"
+    def get_similar_series(db_type, series_name, library_id=None, user_id=1, limit=RECOMMEND_LIMIT, role=None):
+        # 사용자별 캐시: 결과가 그 사용자의 읽은 시리즈를 빼고, 볼 수 있는 카테고리만 담는다
+        cache_key = f"cache:smart_rec:v4:{db_type}:{user_id}:{role}:{library_id}:{series_name}:{limit}"
         cached = redis_get(cache_key)
         if cached:
             try:
@@ -94,6 +110,9 @@ class RecommendationService:
                 pass
 
         index_rows = _get_series_index(db_type)
+        allowed = _allowed_library_ids(db_type, user_id, role)
+        if allowed is not None:
+            index_rows = [r for r in index_rows if int(r.get('library_id') or 0) in allowed]
 
         target_row = next(
             (r for r in index_rows if r['series_name'] == series_name and (library_id is None or str(r['library_id']) == str(library_id))),
@@ -108,7 +127,7 @@ class RecommendationService:
 
         if target_row is None:
             # 시리즈 자체가 인덱스에 없음 = 장르/태그/작가 정보가 전혀 없는 시리즈 -> 카테고리 최신 도서로 폴백
-            fallback = _fallback_latest(db_type, library_id, exclude_series_names, limit)
+            fallback = _fallback_latest(db_type, library_id, exclude_series_names, limit, allowed)
             result = {
                 'genre': fallback, 'tags': fallback, 'author': [],
                 'genre_is_fallback': True, 'tags_is_fallback': True,
@@ -119,14 +138,14 @@ class RecommendationService:
                 genre_matches = _rank_candidates(target_row['_genre_tokens'], index_rows, '_genre_tokens', exclude_series_names, limit)
                 genre_is_fallback = False
             else:
-                genre_matches = _fallback_latest(db_type, series_library_id, exclude_series_names, limit)
+                genre_matches = _fallback_latest(db_type, series_library_id, exclude_series_names, limit, allowed)
                 genre_is_fallback = True
 
             if target_row['_tags_tokens']:
                 tag_matches = _rank_candidates(target_row['_tags_tokens'], index_rows, '_tags_tokens', exclude_series_names, limit)
                 tags_is_fallback = False
             else:
-                tag_matches = _fallback_latest(db_type, series_library_id, exclude_series_names, limit)
+                tag_matches = _fallback_latest(db_type, series_library_id, exclude_series_names, limit, allowed)
                 tags_is_fallback = True
 
             # 작가 추천은 라이브러리(카테고리) 제한 없이 전체 기준으로 겹치는 시리즈를 찾는다.

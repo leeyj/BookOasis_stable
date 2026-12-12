@@ -101,7 +101,7 @@ export async function toggleSeriesFavorite(event, seriesName, currentStatus, lib
     // 개별 항목을 순회하며 잘못된 id로 토글하던 예전 로직을 제거 - 일반 도서도 서버가
     // 시리즈에 속한 도서 전체를 한 번에 처리하므로 N번 호출이 필요 없다).
     const nextStatus = currentStatus === 1 ? 0 : 1;
-    const data = await api.toggleSeriesFavorite(state.currentLibraryType, seriesName, nextStatus === 1);
+    const data = await api.toggleSeriesFavorite(state.currentLibraryType, seriesName, nextStatus === 1, libraryId);
     if (data.success) {
       const statusText = nextStatus === 1 ? i18n.t('modal.fav_added') : i18n.t('modal.fav_removed');
       if (typeof window.showToast === 'function') {

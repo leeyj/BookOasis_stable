@@ -20,6 +20,27 @@ def load_user(user_id):
     return dict(row) if row else None
 
 
+_SEES_NOTHING = {'user_id': None, 'role': None}
+
+
+def feed_viewer(user):
+    """Which categories list feeds may show this user (repositories.opds_viewer_scope), same rule as the web list.
+    The role comes from the users row, not the session or auth cache, so a demotion applies at once."""
+    if not user:
+        return dict(_SEES_NOTHING)
+    row = load_user(user.get('id'))
+    if not row:
+        return dict(_SEES_NOTHING)
+    return {'user_id': row['id'], 'role': row.get('role')}
+
+
+def viewer_cache_tag(viewer):
+    """Feed caches are per viewer: one shared copy for admins, one per other user."""
+    if viewer.get('role') == 'admin':
+        return 'admin'
+    return f"u{viewer.get('user_id') or 0}"
+
+
 def can_access_category(db_type, book_id, user_id, role):
     from repositories.book_repository import BookRepository
     from utils.permission_clause import build_library_permission_clause

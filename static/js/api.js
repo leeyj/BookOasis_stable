@@ -289,12 +289,14 @@ export async function toggleFavorite(type, bookId, isFavorite) {
   return data;
 }
 
-export async function toggleSeriesFavorite(type, seriesName, isFavorite) {
-  console.log(`[Favorite-API] toggleSeriesFavorite 호출: type=${type}, seriesName="${seriesName}", isFavorite=${isFavorite}`);
+export async function toggleSeriesFavorite(type, seriesName, isFavorite, libraryId = null) {
+  console.log(`[Favorite-API] toggleSeriesFavorite 호출: type=${type}, seriesName="${seriesName}", isFavorite=${isFavorite}, libraryId=${libraryId}`);
   const formData = new FormData();
   formData.append('type', type);
   formData.append('series_name', seriesName);
   formData.append('is_favorite', isFavorite ? 1 : 0);
+  // Same-named series in other categories must not be toggled too.
+  if (/^\d+$/.test(String(libraryId ?? ''))) formData.append('library_id', String(libraryId));
   const res = await fetch(`/api/media/series/favorite`, {
     method: 'POST',
     body: formData
@@ -308,8 +310,8 @@ window.toggleFavoriteAction = async function (bookId, isFavorite) {
   return toggleFavorite(state.currentLibraryType || 'general', bookId, isFavorite);
 };
 
-window.toggleSeriesFavoriteAction = async function (seriesName, isFavorite) {
-  return toggleSeriesFavorite(state.currentLibraryType || 'general', seriesName, isFavorite);
+window.toggleSeriesFavoriteAction = async function (seriesName, isFavorite, libraryId = null) {
+  return toggleSeriesFavorite(state.currentLibraryType || 'general', seriesName, isFavorite, libraryId);
 };
 
 export async function toggleAuthorFavorite(type, authorKey, isFavorite) {

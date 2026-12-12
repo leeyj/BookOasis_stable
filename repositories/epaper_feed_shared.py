@@ -2,7 +2,7 @@
 """e-paper 기기 피드(/opds-epaper/v1) 조회 - SQLite/MariaDB 공용 SQL (자리표시자만 다르다).
 
 EPUB/TXT만 보이고, 관리자가 아닌 사용자에게는 카테고리 권한(user_category_permissions)을 적용한다.
-권한 행이 하나도 없는 사용자는 전체를 본다(검색 피드와 같은 규칙).
+웹 목록과 같은 규칙: 허용된 권한 행이 있는 카테고리만 보인다(권한 행이 없으면 아무것도 안 보임).
 """
 import database
 
@@ -21,13 +21,15 @@ def make_repository(ph):
 
     def _allowed_libraries(cursor, user_id, role):
         """None = 제한 없음, [] = 아무것도 못 봄."""
-        if role == 'admin' or user_id is None:
+        if role == 'admin':
             return None
-        cursor.execute(f"SELECT library_id, has_access FROM user_category_permissions WHERE user_id = {ph}", (int(user_id),))
-        rows = cursor.fetchall()
-        if not rows:
-            return None
-        return [int(r['library_id']) for r in rows if int(r['has_access'] or 0) == 1]
+        if user_id is None:
+            return []
+        cursor.execute(
+            f"SELECT library_id FROM user_category_permissions WHERE user_id = {ph} AND has_access = 1",
+            (int(user_id),)
+        )
+        return [int(r['library_id']) for r in cursor.fetchall()]
 
     def _scope(cursor, user_id, role, where, params):
         allowed = _allowed_libraries(cursor, user_id, role)

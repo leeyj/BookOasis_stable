@@ -30,6 +30,7 @@ from services.opds_service import (
     get_series_entries,
     search_books_entries,
 )
+from api.opds_common.permissions import feed_viewer
 from utils.i18n import _t
 
 opds_bp = Blueprint('media_opds', __name__)
@@ -100,6 +101,20 @@ def _get_authenticated_user(is_adult: bool = False):
 
 def _check_auth(is_adult: bool = False) -> bool:
     return _get_authenticated_user(is_adult=is_adult) is not None
+
+
+def _feed_viewer(is_adult: bool = False):
+    """(viewer, cache tag) for list feeds, or (None, None) when not authenticated."""
+    from api.opds_common.permissions import feed_viewer, viewer_cache_tag
+    user = _get_authenticated_user(is_adult=is_adult)
+    if not user:
+        return None, None
+    viewer = feed_viewer(user)
+    return viewer, viewer_cache_tag(viewer)
+
+
+def _not_found():
+    return Response('not found', status=404, mimetype='text/plain')
 
 
 def _unauthorized():
@@ -192,15 +207,16 @@ def _atom_response(xml: str):
 @opds_bp.route('/opds', methods=['GET'])
 def opds_root():
     """일반 OPDS 최상위 피드"""
-    if not _check_auth(is_adult=False):
+    viewer, tag = _feed_viewer(is_adult=False)
+    if viewer is None:
         return _unauthorized()
 
-    cache_key = 'opds_root:general'
+    cache_key = f'opds_root:general:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    libs = get_library_list('general')
+    libs = get_library_list('general', viewer=viewer)
     entries = [
         {'id': f"urn:library:{l['id']}", 'title': l['name'],
          'type': 'navigation', 'href': f"/opds/library/{l['id']}"}
@@ -223,15 +239,16 @@ def opds_root():
 @opds_bp.route('/opds-adult', methods=['GET'])
 def opds_adult_root():
     """성인 전용 OPDS 최상위 피드"""
-    if not _check_auth(is_adult=True):
+    viewer, tag = _feed_viewer(is_adult=True)
+    if viewer is None:
         return _unauthorized()
 
-    cache_key = 'opds_root:adult'
+    cache_key = f'opds_root:adult:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    libs = get_library_list('adult')
+    libs = get_library_list('adult', viewer=viewer)
     entries = [
         {'id': f"urn:adult:library:{l['id']}", 'title': l['name'],
          'type': 'navigation', 'href': f"/opds-adult/library/{l['id']}"}
@@ -253,14 +270,17 @@ def opds_adult_root():
 
 @opds_bp.route('/opds/library/<int:lib_id>', methods=['GET'])
 def opds_library(lib_id: int):
-    if not _check_auth(is_adult=False):
+    viewer, tag = _feed_viewer(is_adult=False)
+    if viewer is None:
         return _unauthorized()
-    cache_key = f'opds_library:general:{lib_id}'
+    cache_key = f'opds_library:general:{lib_id}:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_series_entries('general', lib_id, '/opds/series', 'general')
+    entries = get_series_entries('general', lib_id, '/opds/series', 'general', viewer=viewer)
+    if entries is None:
+        return _not_found()
     xml = _opds_xml('general', "Library Series", entries)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -269,14 +289,17 @@ def opds_library(lib_id: int):
 @opds_bp.route('/opds/adult/library/<int:lib_id>', methods=['GET'])
 @opds_bp.route('/opds-adult/library/<int:lib_id>', methods=['GET'])
 def opds_adult_library(lib_id: int):
-    if not _check_auth(is_adult=True):
+    viewer, tag = _feed_viewer(is_adult=True)
+    if viewer is None:
         return _unauthorized()
-    cache_key = f'opds_library:adult:{lib_id}'
+    cache_key = f'opds_library:adult:{lib_id}:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_series_entries('adult', lib_id, '/opds-adult/series', 'adult')
+    entries = get_series_entries('adult', lib_id, '/opds-adult/series', 'adult', viewer=viewer)
+    if entries is None:
+        return _not_found()
     xml = _opds_xml('adult', "Adult Library Series", entries, is_adult=True)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -288,14 +311,17 @@ def opds_series_books(series_name: str, lib_id: str = 'all'):
     auth_user = _get_authenticated_user(is_adult=False)
     if not auth_user:
         return _unauthorized()
+    from api.opds_common.permissions import viewer_cache_tag
+    viewer = feed_viewer(auth_user)
+    tag = viewer_cache_tag(viewer)
 
     # Flask가 경로를 이미 한 번 디코딩한다 - 다시 unquote하면 '100%AB' 같은 이름이 깨진다.
     resolved_series_name = '' if series_name == '__empty_series__' else series_name
     page, page_size, offset = _get_page_params()
-    cache_key = f'opds_series:general:{lib_id}:{resolved_series_name}:{page}:{page_size}'
+    cache_key = f'opds_series:general:{lib_id}:{resolved_series_name}:{page}:{page_size}:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
 
-    entries, total = get_book_entries('general', lib_id, resolved_series_name, '/opds/download/general', 'general', limit=page_size, offset=offset)
+    entries, total = get_book_entries('general', lib_id, resolved_series_name, '/opds/download/general', 'general', limit=page_size, offset=offset, viewer=viewer)
     next_link = None
     if offset + page_size < total:
         next_link = build_external_request_url(request, {'page': page + 1, 'page_size': page_size})
@@ -328,38 +354,39 @@ def opds_series_books(series_name: str, lib_id: str = 'all'):
 @opds_bp.route('/opds/adult/series/<path:series_name>', methods=['GET'])
 @opds_bp.route('/opds-adult/series/<path:series_name>', methods=['GET'])
 def opds_adult_series_books(series_name: str, lib_id: str = 'all'):
-    if not _check_auth(is_adult=True):
+    viewer, tag = _feed_viewer(is_adult=True)
+    if viewer is None:
         return _unauthorized()
 
     # Flask가 경로를 이미 한 번 디코딩한다 - 다시 unquote하면 '100%AB' 같은 이름이 깨진다.
     resolved_series_name = '' if series_name == '__empty_series__' else series_name
     page, page_size, offset = _get_page_params()
-    cache_key = f'opds_series:adult:{lib_id}:{resolved_series_name}:{page}:{page_size}'
+    cache_key = f'opds_series:adult:{lib_id}:{resolved_series_name}:{page}:{page_size}:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries, total = get_book_entries('adult', lib_id, resolved_series_name, '/opds/download/adult', 'adult', limit=page_size, offset=offset)
+    entries, total = get_book_entries('adult', lib_id, resolved_series_name, '/opds/download/adult', 'adult', limit=page_size, offset=offset, viewer=viewer)
     next_link = None
     if offset + page_size < total:
         next_link = build_external_request_url(request, {'page': page + 1, 'page_size': page_size})
     xml = _opds_xml('adult', f"Adult Series: {resolved_series_name}", entries, is_adult=True, next_link=next_link)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
-    return _atom_response(xml)
 
 
 @opds_bp.route('/opds/recently-added', methods=['GET'])
 def opds_recently_added():
     """신규 추가 도서 목록 (일반)"""
-    if not _check_auth(is_adult=False):
+    viewer, tag = _feed_viewer(is_adult=False)
+    if viewer is None:
         return _unauthorized()
-    cache_key = 'opds_recently_added:general'
+    cache_key = f'opds_recently_added:general:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_recently_added_entries('general', '/opds/download/general', 'general')
+    entries = get_recently_added_entries('general', '/opds/download/general', 'general', viewer=viewer)
     xml = _opds_xml('general', "신규 추가", entries)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -376,7 +403,7 @@ def opds_recently_read():
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_recently_read_entries('general', '/opds/download/general', 'general', user_id=user['id'])
+    entries = get_recently_read_entries('general', '/opds/download/general', 'general', user_id=user['id'], viewer=feed_viewer(user))
     xml = _opds_xml('general', "최근 읽은 도서", entries)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -393,7 +420,7 @@ def opds_favorite():
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_favorite_entries('general', '/opds/download/general', 'general', user_id=user['id'])
+    entries = get_favorite_entries('general', '/opds/download/general', 'general', user_id=user['id'], viewer=feed_viewer(user))
     xml = _opds_xml('general', "즐겨찾기", entries)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -403,14 +430,15 @@ def opds_favorite():
 @opds_bp.route('/opds-adult/recently-added', methods=['GET'])
 def opds_adult_recently_added():
     """신규 추가 도서 목록 (성인)"""
-    if not _check_auth(is_adult=True):
+    viewer, tag = _feed_viewer(is_adult=True)
+    if viewer is None:
         return _unauthorized()
-    cache_key = 'opds_recently_added:adult'
+    cache_key = f'opds_recently_added:adult:{tag}'
     cached_xml = _get_cached_opds_response(cache_key)
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_recently_added_entries('adult', '/opds/download/adult', 'adult')
+    entries = get_recently_added_entries('adult', '/opds/download/adult', 'adult', viewer=viewer)
     xml = _opds_xml('adult', "신규 추가", entries, is_adult=True)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -428,7 +456,7 @@ def opds_adult_recently_read():
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_recently_read_entries('adult', '/opds/download/adult', 'adult', user_id=user['id'])
+    entries = get_recently_read_entries('adult', '/opds/download/adult', 'adult', user_id=user['id'], viewer=feed_viewer(user))
     xml = _opds_xml('adult', "최근 읽은 도서", entries, is_adult=True)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -446,7 +474,7 @@ def opds_adult_favorite():
     if cached_xml is not None:
         return _atom_response(cached_xml)
 
-    entries = get_favorite_entries('adult', '/opds/download/adult', 'adult', user_id=user['id'])
+    entries = get_favorite_entries('adult', '/opds/download/adult', 'adult', user_id=user['id'], viewer=feed_viewer(user))
     xml = _opds_xml('adult', "즐겨찾기", entries, is_adult=True)
     _set_cached_opds_response(cache_key, xml)
     return _atom_response(xml)
@@ -659,7 +687,7 @@ def opds_search():
     entries, total = search_books_entries(
         'general', query, '/opds/download/general', 'general',
         limit=page_size, offset=offset,
-        user_id=auth_user['id'], role=auth_user['role']
+        user_id=auth_user['id'], role=auth_user['role'], viewer=feed_viewer(auth_user)
     )
     
     next_link = None
@@ -697,7 +725,7 @@ def opds_adult_search():
     entries, total = search_books_entries(
         'adult', query, '/opds/download/adult', 'adult',
         limit=page_size, offset=offset,
-        user_id=auth_user['id'], role=auth_user['role']
+        user_id=auth_user['id'], role=auth_user['role'], viewer=feed_viewer(auth_user)
     )
     
     next_link = None

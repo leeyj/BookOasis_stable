@@ -261,12 +261,16 @@ def toggle_series_favorite_api():
         is_favorite = int(request.form.get('is_favorite', 0))
     except ValueError:
         is_favorite = 0
+    # Optional: the card's category. Without it every same-named series in
+    # every category is toggled together.
+    library_id_raw = request.form.get('library_id', '').strip()
+    library_id = int(library_id_raw) if library_id_raw.isdigit() else None
 
     if not series_name:
         return jsonify({'success': False, 'error': 'series_name이 누락되었습니다.'}), 400
 
     try:
-        BookService.update_series_favorite(db_type, series_name, is_favorite, user_id=user_id)
+        BookService.update_series_favorite(db_type, series_name, is_favorite, user_id=user_id, library_id=library_id)
         from services.series_service import SeriesService
         SeriesService.invalidate_all_books_cache()
         return jsonify({'success': True, 'message': _t('api.msg_series_favorite_updated')})

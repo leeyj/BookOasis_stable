@@ -420,9 +420,24 @@ def get_audiobook_track_cover(aid, tid):
         # 곡 경로를 포스터 소스로 넘기면 내장 아트만 꺼내 WebP로 캐시한다(없으면 .none 표시로 재시도 안 함)
         cache_path = get_or_cache_remote_poster_webp(track['file_path'], 'audio', library_id=(row or {}).get('library_id'))
         if cache_path:
+            if row and not str(row.get('poster') or '').strip():
+                _adopt_track_art_as_album_poster(aid, track['file_path'])
             from api.stream import send_cached_cover_file
             return send_cached_cover_file(cache_path)
     return get_audiobook_cover(aid)
+
+
+def _adopt_track_art_as_album_poster(aid, track_path):
+    """원격 음악 앨범은 스캔 때 곡 파일을 열지 않아 포스터가 비어 있다(audiobook_scanner skip_audio_reads).
+    곡 표지를 방금 캐시했다면 그 곡을 앨범 포스터로 적어 둔다. 같은 캐시를 쓰므로 원격 읽기가 더 생기지 않는다.
+    포스터가 비어 있을 때만 쓰고(재생 시 채우기와 같은 규칙), 재스캔은 폴더 안 포스터를 유지한다."""
+    import os
+    from repositories.audiobook_repository import AudiobookRepository
+    try:
+        AudiobookRepository.refresh_enriched_album(aid, poster=os.path.normpath(track_path))
+        print(f"[MusicCover] audiobook_id={aid} poster set from track art")
+    except Exception as e:
+        print(f"[MusicCover] audiobook_id={aid} poster set failed: {e}")
 
 
 @audiobook_bp.route('/api/media/audiobooks/<int:aid>/tracks/<int:tid>/lyrics', methods=['GET'])

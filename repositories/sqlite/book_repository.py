@@ -197,34 +197,42 @@ class BookRepository:
             conn.close()
 
     @staticmethod
-    def update_series_favorite(db_type, series_name, is_favorite, user_id):
+    def update_series_favorite(db_type, series_name, is_favorite, user_id, library_id=None):
         """특정 시리즈의 모든 도서 즐겨찾기 일괄 등록/해제"""
         safe_user_id = int(user_id) if user_id is not None and int(user_id) > 0 else 1
         conn = database.get_connection(db_type)
         cursor = conn.cursor()
+        # Same-named series can live in several categories; scope to the card's
+        # category when the caller knows it (None keeps the old name-wide behaviour).
+        lib_clause = ''
+        params = [safe_user_id, series_name, series_name]
+        if library_id is not None:
+            lib_clause = ' AND library_id = ?'
+            params.append(int(library_id))
+        params = tuple(params)
         try:
             if int(is_favorite) == 1:
                 cursor.execute(
-                    """
+                    f"""
                     INSERT OR IGNORE INTO user_favorites (user_id, book_id, created_at)
                     SELECT ?, id, CURRENT_TIMESTAMP
                     FROM books
-                    WHERE (series_name = ? OR (COALESCE(series_name, '') = '' AND title = ?))
+                    WHERE (series_name = ? OR (COALESCE(series_name, '') = '' AND title = ?)){lib_clause}
                       AND COALESCE(is_deleted, 0) = 0
                     """,
-                    (safe_user_id, series_name, series_name)
+                    params
                 )
             else:
                 cursor.execute(
-                    """
+                    f"""
                     DELETE FROM user_favorites
                     WHERE user_id = ? AND book_id IN (
                         SELECT id FROM books
-                        WHERE (series_name = ? OR (COALESCE(series_name, '') = '' AND title = ?))
+                        WHERE (series_name = ? OR (COALESCE(series_name, '') = '' AND title = ?)){lib_clause}
                           AND COALESCE(is_deleted, 0) = 0
                     )
                     """,
-                    (safe_user_id, series_name, series_name)
+                    params
                 )
             conn.commit()
             return True

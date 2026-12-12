@@ -73,12 +73,18 @@ def _is_corrupted_title(title: str) -> bool:
     return bool(re.match(r'^\d+\s*-\s*\d+$', title.strip()))
 
 
-def get_library_list(db_type: str):
-    return OpdsRepository.get_library_list(db_type)
+# viewer (api.opds_common.permissions.feed_viewer): limits lists to the categories the browsing user may see.
+# None means no limit - feed routes always pass one.
+
+def get_library_list(db_type: str, viewer=None):
+    return OpdsRepository.get_library_list(db_type, viewer=viewer)
 
 
-def get_series_entries(db_type: str, lib_id: int, prefix: str, urn_prefix: str):
-    rows = OpdsRepository.get_series_entries(db_type, lib_id)
+def get_series_entries(db_type: str, lib_id: int, prefix: str, urn_prefix: str, viewer=None):
+    """None when the viewer may not see this category."""
+    rows = OpdsRepository.get_series_entries(db_type, lib_id, viewer=viewer)
+    if rows is None:
+        return None
     return [
         {
             'id': f"urn:{urn_prefix}:series:{lib_id}:{i}",
@@ -137,9 +143,9 @@ def _build_stream_href(file_path: str, db_type: str, book_id: int, is_app_opds: 
     return None
 
 
-def get_book_entries(db_type: str, lib_id: int, series_name: str, download_prefix: str, urn_prefix: str, limit: int = None, offset: int = 0):
-    total = OpdsRepository.get_book_entries_count(db_type, lib_id, series_name)
-    books = OpdsRepository.get_book_entries(db_type, lib_id, series_name, limit, offset)
+def get_book_entries(db_type: str, lib_id: int, series_name: str, download_prefix: str, urn_prefix: str, limit: int = None, offset: int = 0, viewer=None):
+    total = OpdsRepository.get_book_entries_count(db_type, lib_id, series_name, viewer=viewer)
+    books = OpdsRepository.get_book_entries(db_type, lib_id, series_name, limit, offset, viewer=viewer)
     is_app_opds = 'app' in urn_prefix
 
     entries = []
@@ -165,8 +171,8 @@ def get_book_entries(db_type: str, lib_id: int, series_name: str, download_prefi
     return entries, total
 
 
-def get_recently_added_entries(db_type: str, download_prefix: str, urn_prefix: str):
-    books = OpdsRepository.get_recently_added_entries(db_type)
+def get_recently_added_entries(db_type: str, download_prefix: str, urn_prefix: str, viewer=None):
+    books = OpdsRepository.get_recently_added_entries(db_type, viewer=viewer)
     is_app_opds = 'app' in urn_prefix
     entries = []
     for i, b in enumerate(books):
@@ -190,8 +196,8 @@ def get_recently_added_entries(db_type: str, download_prefix: str, urn_prefix: s
     return entries
 
 
-def get_favorite_entries(db_type: str, download_prefix: str, urn_prefix: str, user_id: int):
-    books = OpdsRepository.get_favorite_entries(db_type, user_id)
+def get_favorite_entries(db_type: str, download_prefix: str, urn_prefix: str, user_id: int, viewer=None):
+    books = OpdsRepository.get_favorite_entries(db_type, user_id, viewer=viewer)
     is_app_opds = 'app' in urn_prefix
     entries = []
     for i, b in enumerate(books):
@@ -235,7 +241,7 @@ def get_favorite_entries(db_type: str, download_prefix: str, urn_prefix: str, us
     return entries
 
 
-def get_recently_read_entries(db_type: str, download_prefix: str, urn_prefix: str, user_id: int = None):
+def get_recently_read_entries(db_type: str, download_prefix: str, urn_prefix: str, user_id: int = None, viewer=None):
     # 표시 건수 설정 조회
     from repositories.reading_progress_repository import ReadingProgressRepository
     row_limit = ReadingProgressRepository.get_settings_value(db_type, 'RECENT_BOOKS_LIMIT')
@@ -246,7 +252,7 @@ def get_recently_read_entries(db_type: str, download_prefix: str, urn_prefix: st
     if user_id is None:
         books = OpdsRepository.get_recently_read_entries_all(db_type, limit)
     else:
-        books = OpdsRepository.get_recently_read_entries_by_user(db_type, user_id, limit)
+        books = OpdsRepository.get_recently_read_entries_by_user(db_type, user_id, limit, viewer=viewer)
 
     is_app_opds = 'app' in urn_prefix
     entries = []
@@ -275,9 +281,9 @@ def get_recently_read_entries(db_type: str, download_prefix: str, urn_prefix: st
 
 
 def search_books_entries(db_type: str, query: str, download_prefix: str, urn_prefix: str,
-                         limit: int = 100, offset: int = 0, user_id=None, role=None):
+                         limit: int = 100, offset: int = 0, user_id=None, role=None, viewer=None):
     books, total = OpdsRepository.search_books_like(
-        db_type, query, limit, offset, user_id=user_id, role=role
+        db_type, query, limit, offset, user_id=user_id, role=role, viewer=viewer
     )
     is_app_opds = 'app' in urn_prefix
     

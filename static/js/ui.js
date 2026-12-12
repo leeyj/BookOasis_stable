@@ -498,7 +498,7 @@ export function createBookCard(item, options = {}) {
       const bookIdRaw = favBtn.getAttribute('data-book-id') || '';
       const parsedBookId = Number.parseInt(bookIdRaw, 10);
       const bookId = Number.isFinite(parsedBookId) ? parsedBookId : null;
-      toggleCardFavoriteEvent(e, favBtn.getAttribute('data-favorite-name') || '', bookId, nextStatus, item.is_author_group ? (item.author_key || '') : null);
+      toggleCardFavoriteEvent(e, favBtn.getAttribute('data-favorite-name') || '', bookId, nextStatus, item.is_author_group ? (item.author_key || '') : null, item.library_id ?? null);
     };
   }
 
@@ -793,7 +793,7 @@ export function renderDashboardRecentlyAdded(booksList) {
   container.appendChild(fragment);
 }
 
-window.toggleCardFavoriteEvent = async (event, name, bookId, nextStatus, authorKey = null) => {
+window.toggleCardFavoriteEvent = async (event, name, bookId, nextStatus, authorKey = null, libraryId = null) => {
   if (event) {
     event.stopPropagation();
     event.preventDefault();
@@ -827,8 +827,8 @@ window.toggleCardFavoriteEvent = async (event, name, bookId, nextStatus, authorK
       console.log(`[Favorite-Action] window.toggleFavoriteAction 호출 (bookId=${bookId}, status=${requestedStatus})`);
       res = await window.toggleFavoriteAction(bookId, requestedStatus);
     } else {
-      console.log(`[Favorite-Action] window.toggleSeriesFavoriteAction 호출 (name="${name}", status=${requestedStatus})`);
-      res = await window.toggleSeriesFavoriteAction(name, requestedStatus);
+      console.log(`[Favorite-Action] window.toggleSeriesFavoriteAction 호출 (name="${name}", libraryId=${libraryId}, status=${requestedStatus})`);
+      res = await window.toggleSeriesFavoriteAction(name, requestedStatus, libraryId);
     }
   } catch (error) {
     // 네트워크 오류나 JSON이 아닌 응답이면 API 래퍼가 예외를 던진다 - 실패로 처리해 화면을 되돌린다.

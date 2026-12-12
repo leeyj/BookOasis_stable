@@ -76,7 +76,7 @@ class BookService:
         return BookRepository.update_cover_align(db_type, book_id, align)
 
     @staticmethod
-    def update_series_favorite(db_type, series_name, is_favorite, user_id):
+    def update_series_favorite(db_type, series_name, is_favorite, user_id, library_id=None):
         """특정 시리즈 전체 도서의 즐겨찾기 상태 변경 (사용자별)
         오디오북/영상은 "시리즈"가 곧 단일 엔티티이므로 제목으로 해당 행을 찾아 한 번에 갱신한다."""
         if db_type == 'audiobook':
@@ -85,7 +85,7 @@ class BookService:
         if db_type == 'video':
             row = VideoRepository.get_video_by_title_or_folder_name(series_name)
             return VideoRepository.update_favorite(row['id'], is_favorite) if row else False
-        return BookRepository.update_series_favorite(db_type, series_name, is_favorite, user_id)
+        return BookRepository.update_series_favorite(db_type, series_name, is_favorite, user_id, library_id=library_id)
 
     @staticmethod
     def update_author_favorite(db_type, author_key, is_favorite, user_id):

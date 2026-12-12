@@ -885,8 +885,14 @@ class SeriesService:
         favorite_only = library_id == 'favorite'
         
         now = time.time()
-        # 즐겨찾기 카테고리는 유저별 개별 데이터이므로 글로벌 통캐시에서 제외하거나 유저 키 적용
-        cache_key = f"user:{user_id}:{db_type}:{library_id}" if favorite_only else f"global:{db_type}:{library_id}"
+        # 즐겨찾기 카테고리는 유저별 개별 데이터이므로 글로벌 통캐시에서 제외하거나 유저 키 적용.
+        # 관리자가 아니면 카테고리 권한이 사람마다 달라 공용 캐시를 쓰면 남의(관리자의) 목록이 나간다.
+        if favorite_only:
+            cache_key = f"user:{user_id}:{db_type}:{library_id}"
+        elif role == 'admin' or not user_id:
+            cache_key = f"global:{db_type}:{library_id}"
+        else:
+            cache_key = f"user:{user_id}:{db_type}:{library_id}"
         if not favorite_only and cache_key in _ALL_BOOKS_CACHE:
             cache_ts, cached_entries = _ALL_BOOKS_CACHE[cache_key]
             if now - cache_ts < 300.0:

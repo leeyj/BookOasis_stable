@@ -349,7 +349,7 @@ def get_smart_recommendations():
         return jsonify({'success': False, 'error': 'series_name is required'}), 400
     user_id = current_user_id()
     try:
-        data = RecommendationService.get_similar_series(db_type, series_name, library_id, user_id=user_id)
+        data = RecommendationService.get_similar_series(db_type, series_name, library_id, user_id=user_id, role=session.get('role'))
         return jsonify({'success': True, **data})
     except Exception as e:
         return error_response(e)
