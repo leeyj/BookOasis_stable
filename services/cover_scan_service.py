@@ -4,6 +4,7 @@ from tools.scanner import scan_library_covers_only
 from datetime import datetime
 from utils.time_helper import scan_elapsed
 from utils.scan_log_helper import write_scan_log
+from utils.scan_cancel import ScanCancelledError, reset_scan_status_after_cancel
 
 class CoverScanService:
     @staticmethod
@@ -32,6 +33,17 @@ class CoverScanService:
             msg = f"Cover-only scan completed - DB={db_type}, LibraryID={library_id}, elapsed={duration:.2f}s"
             print(f"[CoverScanner-Trigger] ✅ {msg}")
             write_scan_log(msg)
+        except ScanCancelledError:
+            # 중단은 실패가 아니다: 상태를 ready로 돌리고(last_scanned_at은 그대로) 큐 워커가 cancelled로 기록하게 올린다.
+            duration, _ = scan_elapsed(start_time)
+            try:
+                reset_scan_status_after_cancel(db_type, library_id)
+            except Exception as reset_err:
+                print(f"[CoverScanner] Scan state reset after cancel failed: {reset_err}")
+            msg = f"Cover-only scan cancelled - DB={db_type}, LibraryID={library_id}, elapsed={duration:.2f}s"
+            print(f"[CoverScanner-Trigger] 🛑 {msg}")
+            write_scan_log(msg)
+            raise
         except Exception as e:
             # 3. 실패 시 'failed' 기록
             duration, _ = scan_elapsed(start_time)

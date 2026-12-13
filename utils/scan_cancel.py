@@ -30,10 +30,16 @@ def library_scan_task_key(db_type, library_id):
     return f"library_scan_{db_type}_{library_id}"
 
 
+def cover_scan_task_key(db_type, library_id):
+    return f"cover_scan_{db_type}_{library_id}"
+
+
 class LibraryScanCancelWatch:
-    def __init__(self, db_type, library_id, interval=CANCEL_CHECK_INTERVAL, clock=time.monotonic):
+    def __init__(self, db_type, library_id, interval=CANCEL_CHECK_INTERVAL, clock=time.monotonic, task_key=None):
         self.db_type = db_type
         self.library_id = library_id
+        # 큐 행 키: 카테고리 스캔이 기본, 표지 스캔은 cover_scan_task_key()를 넘긴다
+        self.task_key = task_key or library_scan_task_key(db_type, library_id)
         self.interval = interval
         self._clock = clock
         self._last_check = None
@@ -59,7 +65,7 @@ class LibraryScanCancelWatch:
                 cur.execute(
                     "SELECT 1 FROM scanner_tasks WHERE task_key = ? AND cancel_requested = 1 "
                     "AND status IN ('running', 'exit_pending')",
-                    (library_scan_task_key(self.db_type, self.library_id),),
+                    (self.task_key,),
                 )
                 return cur.fetchone() is not None
             finally:

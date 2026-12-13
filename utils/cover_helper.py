@@ -246,6 +246,72 @@ def cache_poster_at_scan(poster_source, category, library_id=None, preloaded_byt
         print(f"[Cover-Cache] scan-time poster cache failed ({poster_source}): {e}")
         return 'failed'
 
+def rebuild_poster_cache(poster_source, category, library_id=None, preloaded_bytes=None, skip_audio_reads=False):
+    """Cover-only scan: rebuild the poster cache even when it looks current (same rule as the book
+    cover scan, which re-extracts every cover). Clears the .fail/.none markers on success.
+    Result: 'made' / 'none' (source has no image) / 'skipped' (no source, or a remote track file
+    with skip_audio_reads) / 'failed' (source unreadable or download failed).
+    The existing cache is only replaced after new bytes are in hand, so an unreachable mount or a
+    dead URL keeps the cover that is already shown."""
+    if not poster_source:
+        return 'skipped'
+    source = str(poster_source)
+    try:
+        cache_dir, cache_path, none_marker, sig_path = _poster_cache_paths(source, category, library_id)
+        if source.startswith(('http://', 'https://')):
+            host = _url_host(source)
+            failed_hosts = _scan_failed_hosts.get()
+            if failed_hosts is not None and host and host in failed_hosts:
+                return 'failed'
+            img_data, host_down = _fetch_public_image_ex(source, REMOTE_POSTER_MAX_BYTES, SCAN_POSTER_FETCH_TIMEOUT, 'Remote poster')
+            if not img_data:
+                if host_down and failed_hosts is not None and host:
+                    failed_hosts.add(host)
+                if not os.path.exists(cache_path):
+                    _mark_fetch_failure(cache_path)
+                return 'failed'
+            os.makedirs(cache_dir, exist_ok=True)
+            return 'made' if _write_poster_cache(source, img_data, cache_path, sig_path, none_marker, None) else 'failed'
+
+        from services.audiobook_scanner import AUDIO_EXTENSIONS, read_embedded_cover, read_metadata_json_cover
+        lower = source.lower()
+        is_audio = lower.endswith(AUDIO_EXTENSIONS)
+        if is_audio and skip_audio_reads:
+            return 'skipped'
+        signature = _source_signature(source)
+        if signature is None:
+            return 'failed'
+        os.makedirs(cache_dir, exist_ok=True)
+        if preloaded_bytes:
+            img_data = preloaded_bytes
+        elif lower.endswith('.json'):
+            img_data = read_metadata_json_cover(source)
+        elif is_audio:
+            img_data = read_embedded_cover(source)
+        else:
+            try:
+                with open(source, 'rb') as f:
+                    img_data = f.read()
+            except OSError:
+                return 'failed'
+        if not img_data:
+            if lower.endswith('.json') or is_audio:
+                # The embedded image is gone: drop the old cover and remember "none" for this signature
+                for path in (cache_path, sig_path):
+                    if os.path.exists(path):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                _write_text(none_marker, signature)
+                return 'none'
+            return 'failed'
+        return 'made' if _write_poster_cache(source, img_data, cache_path, sig_path, none_marker, signature) else 'failed'
+    except Exception as e:
+        print(f"[Cover-Cache] poster cache rebuild failed ({poster_source}): {e}")
+        return 'failed'
+
+
 REMOTE_POSTER_MAX_BYTES = 10 * 1024 * 1024
 
 

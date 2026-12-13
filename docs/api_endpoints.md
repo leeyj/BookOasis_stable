@@ -1278,7 +1278,7 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ---
 
 ### `[POST]` `/api/media/libraries/<int:library_id>/cancel-scan`
-* **설명**: 지정한 라이브러리의 `scan_status`를 `cancelling`으로 변경하여 진행 중 스캔에 취소를 요청합니다.
+* **설명**: 지정한 라이브러리의 `scan_status`를 `cancelling`으로 변경하여 진행 중 스캔(카테고리 스캔 또는 표지 스캔)에 취소를 요청합니다. 실행 중인 스캔이 없으면 `409`.
 * **권한**: `@admin_required`
 * **주의**: 실행 프로세스를 즉시 강제 종료하는 API가 아니며, 워커가 취소 상태를 확인한 시점에 중단됩니다. 대기 작업 제거는 `/api/media/system/queue/cancel`을 사용합니다.
 
@@ -1288,7 +1288,8 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 * **설명**: 지정한 라이브러리의 표지 전용 스캔(`cover_scan`)을 대기열에 등록합니다.
 * **권한**: `@admin_required`
 * **요청 파라미터**:
-  * `type` (string, 선택): DB 스코프 (기본값: `general`)
+  * `type` (string, 선택): DB 스코프 (기본값: `general`). `general`·`adult`·`audiobook`·`video`, 그 밖의 값은 `400`
+* **동작**: `/cancel-scan`으로 멈출 수 있고, 멈추기 전에 만든 표지는 그대로 남는다. 도서는 표지를 다시 추출하고, 오디오북·영상 강좌는 표지 소스(폴더 이미지 → 메타 URL → metadata.json 내장 표지)를 다시 고른 뒤 표지 캐시를 다시 만든다. 곡·회차 파일은 읽지 않는다.
 
 ---
 

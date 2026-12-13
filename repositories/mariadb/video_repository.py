@@ -204,6 +204,21 @@ class VideoRepository:
         return sigs
 
     @staticmethod
+    def update_poster(row_id, poster):
+        """표지 스캔이 표지 소스를 다시 골랐을 때 포스터만 바꾼다(updated_at도 올려 화면 표지 주소 ?t=를 바꾼다)."""
+        conn = database.get_connection('video')
+        cursor = conn.cursor()
+        try:
+            cursor.execute("UPDATE videos SET poster = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (poster or '', int(row_id)))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
+
+    @staticmethod
     def touch_updated_at(row_id):
         """표지 원본(같은 경로)이 바뀐 것을 스캐너가 알아챘을 때 updated_at만 올려 화면 표지 주소(?t=)를 바꾼다."""
         conn = database.get_connection('video')

@@ -13,6 +13,7 @@ from services.batch_book_scan_targets import resolve_batch_book_scan_targets
 
 scan_bp = Blueprint('scan', __name__)
 LAZY_SCAN_DB_TYPES = {'general', 'adult', 'audiobook'}
+COVER_SCAN_DB_TYPES = {'general', 'adult', 'audiobook', 'video'}
 
 def get_db_path_for_scan(db_type):
     """db_type에 대응하는 스캔 대상 데이터베이스 경로/식별자 반환 (MariaDB 모드 대응)"""
@@ -354,11 +355,12 @@ def cancel_library_scan(library_id):
     try:
         from repositories.category_repository import CategoryRepository
         from repositories.scanner_queue_repository import ScannerQueueRepository
-        from utils.scan_cancel import library_scan_task_key
+        from utils.scan_cancel import cover_scan_task_key, library_scan_task_key
         # 카테고리 스캔은 대기열 워커로만 실행되므로 실행 중인 큐 작업이 기준이다. 표시는 그 행에 남긴다 -
         # 스캔 시작 직전(DB 튜닝 대기)에는 scan_status가 곧 'scanning'으로 덮이지만, 이 표시는 작업이
-        # 끝날 때 행과 함께 사라져 다음 스캔에 남지 않는다.
-        if not ScannerQueueRepository.request_cancel_running_task(library_scan_task_key(db_type, library_id)):
+        # 끝날 때 행과 함께 사라져 다음 스캔에 남지 않는다. 표지 스캔도 같은 방식으로 멈춘다.
+        if not (ScannerQueueRepository.request_cancel_running_task(library_scan_task_key(db_type, library_id))
+                or ScannerQueueRepository.request_cancel_running_task(cover_scan_task_key(db_type, library_id))):
             # 이미 끝난 스캔에 'cancelling'을 쓰면 다음 스캔 전까지 그 상태로 남는다.
             return jsonify({'success': False, 'error': _t('api.err_no_running_scan')}), 409
         CategoryRepository.update_library_scan_status(db_type, library_id, 'cancelling')
@@ -371,16 +373,18 @@ def cancel_library_scan(library_id):
 def trigger_library_cover_scan(library_id):
     """지정된 라이브러리 카테고리 표지 전용 즉시 비동기 스캔 실행"""
     db_type = request.form.get('type', 'general')
+    if db_type not in COVER_SCAN_DB_TYPES:
+        return jsonify({'success': False, 'error': '지원하지 않는 카테고리 종류입니다.'}), 400
     try:
         from repositories.category_repository import CategoryRepository
         lib_info = CategoryRepository.get_library_by_id(db_type, library_id)
-        
+
         if not lib_info:
             return jsonify({'success': False, 'error': _t('api.err_library_not_found')}), 404
-        
+
         physical_path = lib_info['physical_path']
         db_path = get_db_path_for_scan(db_type)
-        
+
         from services.scanner_queue import scanner_queue
         enqueued = scanner_queue.enqueue('cover_scan', db_type=db_type, db_path=db_path, 
                              library_id=library_id, physical_path=physical_path, force_requeue=True, trigger_type='manual')

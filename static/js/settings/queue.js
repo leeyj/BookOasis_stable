@@ -111,7 +111,7 @@ function getQueueStageBadge(task, t) {
 }
 
 function getQueueCancelButton(task, t) {
-    if (task.role === 'running' && task.type === 'library_scan' && task.kwargs && task.kwargs.library_id) {
+    if (task.role === 'running' && (task.type === 'library_scan' || task.type === 'cover_scan') && task.kwargs && task.kwargs.library_id) {
         const libId = task.kwargs.library_id;
         const dbType = task.kwargs.db_type || 'general';
         return `

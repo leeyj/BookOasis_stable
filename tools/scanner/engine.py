@@ -1118,7 +1118,7 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
         dispatch_thread.start()
 
 
-def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path, target_paths, db_type):
+def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path, target_paths, db_type, cancel_watch=None):
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -1149,6 +1149,7 @@ def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path,
     print(f"[Scanner-Covers] Folder-level cover extraction started (total {len(folder_groups)} folders, {len(rows)} books)")
     
     all_results = []
+    cancelled_by = None
     with ThreadPoolExecutor(max_workers=MAX_SCANNER_THREADS) as executor:
         futures = {
             executor.submit(process_folder_covers, parent_dir, folder_rows, is_remote, library_id): parent_dir
@@ -1158,8 +1159,25 @@ def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path,
             res = fut.result()
             if res:
                 all_results.extend(res)
-                
-    print(f"[Scanner-Covers] Extraction completed. Bulk updating DB covers and timestamps...")
+            if cancel_watch is not None:
+                try:
+                    cancel_watch.check('cover-only scan')
+                except ScanCancelledError as cancel_err:
+                    # Drop the folders not started yet; the ones running finish (their files are
+                    # already being written) and their results are kept below.
+                    cancelled_by = cancel_err
+                    executor.shutdown(wait=True, cancel_futures=True)
+                    for other in futures:
+                        if other is not fut and other.done() and not other.cancelled() and other.exception() is None:
+                            other_res = other.result()
+                            if other_res:
+                                all_results.extend(other_res)
+                    break
+
+    if cancelled_by is not None:
+        print(f"[Scanner-Covers] Cancelled. Saving covers already extracted ({len(all_results)} books)...")
+    else:
+        print(f"[Scanner-Covers] Extraction completed. Bulk updating DB covers and timestamps...")
     processed_count = 0
     for book_id, cover_image in all_results:
         if cover_image:
@@ -1172,5 +1190,9 @@ def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path,
             processed_count += 1
             
     _commit_with_retry(conn, 'cover-only-scan')
+    if cancelled_by is not None:
+        print(f"[Scanner-Covers] Cover-only scan cancelled ({processed_count} covers updated before stop)")
+        cancelled_by.data_changed = processed_count > 0
+        raise cancelled_by
     print(f"[Scanner-Covers] Cover-only scan finally completed! (total {processed_count} covers updated)")
 

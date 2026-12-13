@@ -322,10 +322,22 @@ def scan_library_covers_only(db_path, library_id, physical_path):
         print(f"[Scanner-Covers] Warning: Scan path does not exist: {physical_path}")
         return
 
-    db_type = 'adult' if 'adult' in os.path.basename(db_path) else 'general'
+    from utils.scan_cancel import LibraryScanCancelWatch, cover_scan_task_key
+    base_name = os.path.basename(str(db_path))
+    if 'audiobook' in base_name or 'video' in base_name:
+        # Audiobook/video have their own tables and cover caches. This used to fall back to
+        # 'general' and rebuild the covers of general category <library_id> instead.
+        from services.media_cover_scan_service import scan_media_library_covers
+        media_type = 'audiobook' if 'audiobook' in base_name else 'video'
+        scan_media_library_covers(media_type, library_id, cancel_watch=LibraryScanCancelWatch(
+            media_type, library_id, task_key=cover_scan_task_key(media_type, library_id)))
+        return
+    db_type = 'adult' if 'adult' in base_name else 'general'
+    cancel_watch = LibraryScanCancelWatch(db_type, library_id, task_key=cover_scan_task_key(db_type, library_id))
     conn = database.get_connection(db_type)
     try:
-        _scan_library_covers_only_internal(conn, db_path, library_id, physical_path, target_paths, db_type)
+        _scan_library_covers_only_internal(conn, db_path, library_id, physical_path, target_paths, db_type,
+                                           cancel_watch=cancel_watch)
     finally:
         try:
             conn.close()

@@ -610,6 +610,7 @@ class AudiobookRepository:
         try:
             cursor.execute(
                 "SELECT a.id, a.folder_path, COALESCE(a.is_deleted, 0) AS is_deleted, a.poster, "
+                "COALESCE(a.metadata_locked, 0) AS metadata_locked, "
                 "CASE WHEN m.status = 'found' THEN m.cover_url END AS lookup_cover_url "
                 "FROM audiobooks a LEFT JOIN audiobook_music_lookups m ON m.audiobook_id = a.id "
                 "WHERE a.library_id = %s", (library_id,))
@@ -683,6 +684,21 @@ class AudiobookRepository:
                 cursor.execute("UPDATE audiobook_tracks SET file_path = %s WHERE id = %s", (new_path, int(track_id)))
             conn.commit()
             return len(track_paths)
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
+
+    @staticmethod
+    def update_poster(row_id, poster):
+        """표지 스캔이 표지 소스를 다시 골랐을 때 포스터만 바꾼다(updated_at도 올려 화면 표지 주소 ?t=를 바꾼다)."""
+        conn = database.get_connection('audiobook')
+        cursor = conn.cursor()
+        try:
+            cursor.execute("UPDATE audiobooks SET poster = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (poster or '', int(row_id)))
+            conn.commit()
+            return cursor.rowcount > 0
         except Exception as e:
             conn.rollback()
             raise e

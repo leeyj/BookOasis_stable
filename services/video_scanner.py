@@ -184,6 +184,18 @@ def _resolve_course_poster(folder_path, file_names, course_meta, metadata_cover_
     return value
 
 
+def resolve_course_poster(folder_path):
+    """표지 스캔용: 회차 파일은 보지 않고 show.yaml·metadata.json·폴더 이미지만으로 포스터 소스를 다시 고른다
+    (일반 스캔 parse_video_folder와 같은 함수로 고른다)."""
+    course_meta, _episodes = _load_show_yaml(folder_path)
+    try:
+        top_level_files = [n for n in os.listdir(folder_path) if os.path.isfile(os.path.join(folder_path, n))]
+    except OSError:
+        top_level_files = []
+    metadata_cover_url, _titles = _load_course_metadata_json(folder_path, top_level_files)
+    return _resolve_course_poster(folder_path, top_level_files, course_meta, metadata_cover_url)
+
+
 def is_browser_compatible(file_path, vcodec, acodec, container_format_name=None):
     """컨테이너 확장자 + 비디오/오디오 코덱 + (제공 시) 실제 컨테이너 포맷이 브라우저
     네이티브 재생 가능 조합인지 판단. container_format_name은 ffprobe format.format_name

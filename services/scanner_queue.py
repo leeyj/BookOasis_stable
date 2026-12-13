@@ -451,7 +451,7 @@ def run_scanner_worker_loop():
             # 다중 선택 스캔은 일부 항목이 실패해도 앞서 처리된 권의 DB 변경을 반영해야 한다.
             # 중단된 카테고리 스캔도 중단 전까지 등록한 도서가 있으면 캐시/요약 갱신은 한다
             # (VFS 갱신·폴더 목록 수집 중에 멈춘 경우는 바뀐 것이 없어 건너뛴다).
-            cancelled_with_writes = cancelled and task_type == 'library_scan' and cancel_data_changed
+            cancelled_with_writes = cancelled and task_type in ('library_scan', 'cover_scan') and cancel_data_changed
             if ((not error_message or task_type == 'batch_book_scan') and not cancelled) or cancelled_with_writes:
                 # 스캔 완료 시 신규 추가 도서 대시보드 캐시 무효화
                 try:

@@ -1,4 +1,7 @@
 # CHANGELOG
+## v3.2.8
+- (fix) 오디오북·영상 카테고리에서 "표지 새로고침"을 누르면 같은 번호의 일반 도서 카테고리 표지를 다시 만들던 문제: 이제 그 카테고리의 표지 소스(폴더 이미지 → 메타 URL → metadata.json 내장 표지)를 다시 고르고 표지를 새로 만듦(곡·회차 파일은 읽지 않음) | "Refresh covers" on an audiobook or video category rebuilt the covers of the general book category with the same ID. It now re-picks that category's cover sources (folder image → metadata URL → embedded metadata.json cover) and rebuilds the covers, without reading track or episode files
+- (feat) 표지 새로고침도 "스캔 중단"으로 멈출 수 있음(도서·오디오북·영상 강좌, 카테고리 메뉴와 대기열 화면). 멈추기 전에 만든 표지는 남음 | "Refresh covers" can now be stopped with "Cancel scan" (books, audiobooks, video courses; category menu and queue panel). Covers made before the stop are kept
 ## v3.2.7
 - (fix) 같은 이름의 작품이 여러 카테고리에 있을 때 한 곳에서 즐겨찾기하면 다른 카테고리의 작품도 함께 즐겨찾기되던 문제 | Favoriting a series also favorited same-named series in other categories
 - (security) OPDS 목록에 권한 없는 카테고리의 책(표지 포함)이 보이던 문제: 받기는 막혔지만 카테고리·시리즈·권 목록과 신규 추가에는 모두 나왔음. 이제 웹과 같은 카테고리 권한으로 거름(/opds, /app-opds) | OPDS lists showed books from categories without permission, covers included (downloads were already refused). Lists now follow the web's category permission (/opds, /app-opds)

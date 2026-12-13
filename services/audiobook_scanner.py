@@ -447,6 +447,87 @@ def read_metadata_json_cover(json_path, max_bytes=20 * 1024 * 1024):
         return None
 
 
+AUDIOBOOK_FOLDER_POSTER_NAMES = ('poster.jpg', 'cover.jpg', 'folder.jpg', 'poster.png', 'cover.png', 'folder.png',
+                                 'poster.jpeg', 'cover.jpeg', 'folder.jpeg')
+
+
+def _choose_audiobook_poster(folder_path, meta_poster, has_metadata_cover_blob, first_audio=None):
+    """표지 우선순위(영상 강좌와 같음, 2026-11-30): 폴더 이미지(poster.jpg, cover.jpg, folder.jpg 등 → 없으면 첫 이미지)
+    → 메타 파일의 URL(audio.json/metadata.json poster, album.yaml posters) → metadata.json 내장 → (음악) 첫 곡 내장 아트.
+    폴더 이미지를 먼저 쓰는 이유: 외부 주소가 죽거나 막혀도 로컬 표지가 그대로 보이고, 사용자가 바꾼 그림이 바로 반영된다.
+    일반 스캔(parse_audiobook_folder)과 표지 스캔(resolve_audiobook_poster)이 함께 쓴다.
+    first_audio: 음악 + 로컬일 때만 넘긴다(원격은 곡 파일 전체를 받게 되므로 내장 아트를 쓰지 않는다)."""
+    meta_poster = meta_poster or ''
+    found_poster = None
+    for cand in AUDIOBOOK_FOLDER_POSTER_NAMES:
+        cand_path = os.path.join(folder_path, cand)
+        if os.path.exists(cand_path):
+            found_poster = cand_path
+            break
+
+    # 알려진 이름이 없는 경우 폴더 내 첫 번째 *.jpg / *.jpeg / *.png / *.webp 이미지 파일 탐지
+    if not found_poster and os.path.exists(folder_path):
+        try:
+            for file_name in os.listdir(folder_path):
+                if file_name.lower().endswith(_media_types.IMAGE_EXTENSIONS):
+                    found_poster = os.path.join(folder_path, file_name)
+                    break
+        except Exception:
+            pass
+
+    if found_poster:
+        return found_poster
+    if meta_poster.startswith(('http://', 'https://')):
+        return meta_poster  # URL 포스터 - 스캔 때 받아 로컬 캐시로(_cache_poster_for_scan)
+    if has_metadata_cover_blob:
+        # 폴더 이미지가 없고 metadata.json에 표지가 내장(image_blobs)돼 있으면 json 경로를 포스터 소스로 둔다
+        # (base64를 DB에 넣지 않고, 커버 캐시가 디코딩한다)
+        return os.path.normpath(os.path.join(folder_path, 'metadata.json'))
+    if first_audio and not meta_poster:
+        # 폴더 이미지가 없는 음악 앨범: 첫 곡 경로를 포스터 소스로 두면 커버 캐시가 내장 아트를 꺼낸다
+        return os.path.normpath(first_audio)
+    return meta_poster
+
+
+def resolve_audiobook_poster(folder_path, music=False):
+    """표지 스캔용: 곡 파일은 보지 않고 메타 파일과 폴더 이미지만으로 표지 소스를 다시 고른다(일반 스캔과 같은 순서).
+    반환 (poster, metadata.json 내장 표지 base64 또는 None). 음악 첫 곡 아트는 고르지 않는다 - 호출부가 기존
+    포스터(첫 곡 경로)를 유지한다."""
+    meta_poster = ''
+    has_author = False
+    cover_b64 = None
+    metadata_json_loaded = False
+    metadata_json_path = os.path.join(folder_path, 'metadata.json')
+    audio_json_path = os.path.join(folder_path, 'audio.json')
+    if os.path.exists(metadata_json_path):
+        try:
+            data = load_json_any_encoding(metadata_json_path)[0]
+            if isinstance(data, dict):
+                metadata_json_loaded = True
+                cover_b64 = metadata_json_cover_blob(data)
+                has_author = bool(data.get('authors') or data.get('narrators'))
+        except Exception as err:
+            print(f"[AudiobookCoverScan] metadata.json read error in {folder_path}: {err}")
+    if not metadata_json_loaded and os.path.exists(audio_json_path):
+        try:
+            json_data = load_json_any_encoding(audio_json_path)[0]
+            meta_poster = str(json_data.get('poster', '')).strip()
+            has_author = bool(str(json_data.get('author', '')).strip())
+        except Exception as err:
+            print(f"[AudiobookCoverScan] audio.json read error in {folder_path}: {err}")
+    if music and not has_author and not meta_poster:
+        from services.music_lyrics_service import load_album_yaml
+        album_yaml = load_album_yaml(folder_path)
+        if album_yaml:
+            posters = album_yaml.get('posters')
+            poster_url = posters[0] if isinstance(posters, list) and posters else posters
+            if isinstance(poster_url, str) and poster_url.startswith(('http://', 'https://')):
+                meta_poster = poster_url.strip()
+    poster = _choose_audiobook_poster(folder_path, meta_poster, cover_b64 is not None)
+    preloaded = cover_b64 if poster == os.path.normpath(metadata_json_path) else None
+    return poster, preloaded
+
+
 def parse_audiobook_folder(folder_path, existing_track_cache=None, remote_fast_path=False, music=False):
     """
     단일 오디오북 디렉터리를 분석하여 메타데이터 및 트랙 목록을 파싱합니다.
@@ -604,39 +685,9 @@ def parse_audiobook_folder(folder_path, existing_track_cache=None, remote_fast_p
                 if isinstance(poster_url, str) and poster_url.startswith(('http://', 'https://')):
                     meta['poster'] = poster_url.strip()
 
-    # 표지 우선순위(영상 강좌와 같음, 2026-11-30): 폴더 이미지(poster.jpg, cover.jpg, folder.jpg 등 → 없으면 첫 이미지)
-    # → 메타 파일의 URL(audio.json/metadata.json poster, album.yaml posters) → metadata.json 내장 → (음악) 첫 곡 내장 아트.
-    # 폴더 이미지를 먼저 쓰는 이유: 외부 주소가 죽거나 막혀도 로컬 표지가 그대로 보이고, 사용자가 바꾼 그림이 바로 반영된다.
-    poster_candidates = ['poster.jpg', 'cover.jpg', 'folder.jpg', 'poster.png', 'cover.png', 'folder.png', 'poster.jpeg', 'cover.jpeg', 'folder.jpeg']
-    found_poster = None
-    for cand in poster_candidates:
-        cand_path = os.path.join(folder_path, cand)
-        if os.path.exists(cand_path):
-            found_poster = cand_path
-            break
-
-    # 알려진 이름이 없는 경우 폴더 내 첫 번째 *.jpg / *.jpeg / *.png / *.webp 이미지 파일 탐지
-    if not found_poster and os.path.exists(folder_path):
-        try:
-            for file_name in os.listdir(folder_path):
-                if file_name.lower().endswith(_media_types.IMAGE_EXTENSIONS):
-                    found_poster = os.path.join(folder_path, file_name)
-                    break
-        except Exception:
-            pass
-
-    if found_poster:
-        meta['poster'] = found_poster
-    elif meta['poster'].startswith(('http://', 'https://')):
-        pass  # URL 포스터 - 스캔 때 받아 로컬 캐시로(_cache_poster_for_scan)
-    elif metadata_has_cover_blob:
-        # 폴더 이미지가 없고 metadata.json에 표지가 내장(image_blobs)돼 있으면 json 경로를 포스터 소스로 둔다
-        # (base64를 DB에 넣지 않고, 커버 캐시가 디코딩한다)
-        meta['poster'] = os.path.normpath(metadata_json_path)
-    elif music and not meta['poster'] and not skip_audio_reads:
-        # 폴더 이미지가 없는 음악 앨범: 첫 곡 경로를 포스터 소스로 두면 커버 캐시가 내장 아트를 꺼낸다
-        # (원격은 곡 파일 전체를 받게 되므로 하지 않는다 - album.yaml 포스터 URL 또는 재생 후 채움)
-        meta['poster'] = os.path.normpath(audio_files[0])
+    meta['poster'] = _choose_audiobook_poster(
+        folder_path, meta['poster'], metadata_has_cover_blob,
+        first_audio=audio_files[0] if (music and not skip_audio_reads) else None)
 
     # audio.json / metadata.json에 title/author가 누락되었거나 없으면 폴더명 fallback ("저자 - 제목")
     # (음악은 앨범 이름에 ' - '가 흔해 쪼개지 않는다 — 폴더 이름 = 제목, 아티스트는 곡 태그 다수결)
