@@ -130,6 +130,11 @@ def get_public_ui_settings():
                     public_settings[k] = effective
             elif k in all_settings:
                 public_settings[k] = all_settings[k]
+        if 'TTS_PREGEN_ENABLED' in public_settings:
+            # 듣기 엔진이 Phonon이면 서버 미리 만들기가 꺼진다(tts_pregen_service.is_enabled) — 메뉴·목록도 숨긴다
+            from services.tts_pregen_service import is_enabled as tts_pregen_enabled
+            if not tts_pregen_enabled():
+                public_settings['TTS_PREGEN_ENABLED'] = '0'
         return jsonify({'success': True, 'settings': public_settings})
     except Exception as e:
         return error_response(e)
@@ -166,6 +171,9 @@ def update_system_setting():
         except ValueError:
             return jsonify({'success': False, 'error': _t('api.err_db_pool_size_range')}), 400
 
+    if key == 'TTS_ENGINE' and value not in ('phonon', 'supertonic'):
+        return jsonify({'success': False, 'error': 'TTS_ENGINE must be phonon or supertonic'}), 400
+
     if key == 'TTS_AUDIO_ROOT' and value and not os.path.isabs(value):
         return jsonify({'success': False, 'error': '음성 저장 경로는 비워두거나 절대경로여야 합니다.'}), 400
 
@@ -186,7 +194,7 @@ def update_system_setting():
         if key == 'COVER_STORAGE_ROOT':
             from services.cover_storage_service import invalidate_cache
             invalidate_cache()
-        if key in ('TTS_PREGEN_ENABLED', 'TTS_AUDIO_ROOT'):
+        if key in ('TTS_PREGEN_ENABLED', 'TTS_AUDIO_ROOT', 'TTS_ENGINE'):
             from services.tts_pregen_service import invalidate_root_cache, wake_worker
             invalidate_root_cache()
             wake_worker()

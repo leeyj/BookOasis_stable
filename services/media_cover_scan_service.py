@@ -61,7 +61,8 @@ def scan_media_library_covers(db_type, library_id, cancel_watch=None):
 
     rows = [r for r in repo.get_folder_rows(library_id) if not int(r.get('is_deleted') or 0)]
     started = time.perf_counter()
-    summary = {'items': len(rows), 'made': 0, 'none': 0, 'failed': 0, 'skipped': 0, 'source_changed': 0}
+    summary = {'items': len(rows), 'made': 0, 'kept': 0, 'none': 0, 'failed': 0, 'deferred': 0, 'skipped': 0,
+               'source_changed': 0}
     print(f"[MediaCoverScan] start db={db_type} library_id={library_id} items={len(rows)} music={music}")
 
     with poster_fetch_scope():
@@ -70,7 +71,7 @@ def scan_media_library_covers(db_type, library_id, cancel_watch=None):
                 try:
                     cancel_watch.check('media cover-only scan')
                 except ScanCancelledError as cancel_err:
-                    done = sum(summary[k] for k in ('made', 'none', 'failed', 'skipped'))
+                    done = sum(summary[k] for k in ('made', 'kept', 'none', 'failed', 'deferred', 'skipped'))
                     print(f"[MediaCoverScan] cancelled db={db_type} library_id={library_id} processed={done}/{len(rows)}")
                     cancel_err.data_changed = (summary['made'] + summary['none'] + summary['source_changed']) > 0
                     raise

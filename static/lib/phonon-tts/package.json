@@ -1,0 +1,85 @@
+{
+  "name": "phonon-tts",
+  "version": "0.8.5",
+  "description": "On-device text-to-speech in the browser: Phonon compiled to WebAssembly, streaming 24 kHz speech from a worker. Speech to text with Graphon beside it.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./raw": {
+      "types": "./wasm/phonon_tts.d.ts",
+      "default": "./wasm/phonon_tts.js"
+    },
+    "./raw-threads": {
+      "types": "./wasm-threads/phonon_tts.d.ts",
+      "default": "./wasm-threads/phonon_tts.js"
+    },
+    "./worker.js": "./worker.js",
+    "./wasm/phonon_tts_bg.wasm": "./wasm/phonon_tts_bg.wasm",
+    "./wasm-threads/phonon_tts_bg.wasm": "./wasm-threads/phonon_tts_bg.wasm",
+    "./wasm/phonon_tts_simd_bg.wasm": "./wasm/phonon_tts_simd_bg.wasm",
+    "./wasm-threads/phonon_tts_simd_bg.wasm": "./wasm-threads/phonon_tts_simd_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "worker.js",
+    "fetch.js",
+    "hub.js",
+    "stt.js",
+    "client.js",
+    "wav.js",
+    "threads.js",
+    "device.js",
+    "simd.js",
+    "gpu/engine.js",
+    "gpu/lm.js",
+    "gpu/codec.js",
+    "gpu/kernels.js",
+    "gpu/dispatch.js",
+    "gpu/weights.js",
+    "gpu/gguf.js",
+    "gpu/support.js",
+    "wasm/phonon_tts.js",
+    "wasm/phonon_tts.d.ts",
+    "wasm/phonon_tts_bg.wasm",
+    "wasm/phonon_tts_bg.wasm.d.ts",
+    "wasm/phonon_tts_simd_bg.wasm",
+    "wasm-threads/",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "THIRD_PARTY_LICENSES.md"
+  ],
+  "sideEffects": [
+    "./worker.js"
+  ],
+  "keywords": [
+    "tts",
+    "text-to-speech",
+    "speech-to-text",
+    "speech-synthesis",
+    "speech",
+    "voice",
+    "wasm",
+    "webassembly",
+    "on-device",
+    "offline",
+    "phonon"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "author": "Gradium",
+  "homepage": "https://github.com/gradium-ai/xn-ptts/tree/main/ptts-wasm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gradium-ai/xn-ptts.git",
+    "directory": "ptts-wasm"
+  },
+  "bugs": {
+    "url": "https://github.com/gradium-ai/xn-ptts/issues"
+  }
+}

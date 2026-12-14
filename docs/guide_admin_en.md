@@ -202,7 +202,7 @@ Reads TXT/EPUB books aloud. Open it with **Listen** in the book menu or **Listen
 
 ### ① Requirements
 * **HTTPS is required.** Over plain HTTP, WebGPU, multithreading and the model cache are all disabled and speech is slower than real time (the page shows a warning).
-* The voice model (Supertonic 3, about 400MB) is downloaded **once per device** and kept in the browser.
+* The voice model (Phonon about 75MB by default, about 400MB if you pick Supertonic 3) is downloaded **once per device** and kept in the browser (see ⑤ for the engine).
 * Fastest in browsers with WebGPU (recent Chrome/Edge, Samsung Internet, ...). Otherwise it falls back to WASM.
 * **iPhone/iPad** always synthesize with WASM so playback continues with the screen off, starting at "Normal" quality.
   * **A17 Pro or newer** is recommended (iPhone 15 Pro and later, iPad mini 7, ...). **iPhone 14 and older** cannot keep up with playback and stutter often, so they are not recommended.
@@ -235,6 +235,16 @@ Synthesizing on the device drains the battery, and slower devices (iPhone 14 and
 * **Upgrading to v2.8.0**: audio made by earlier versions (one file per sentence) uses the old layout and is removed automatically on first start. Generate the books you need again.
 * **Docker note**: files outside a volume are lost when the container is recreated, so the feature **only works when the storage path is on a mounted volume**. Current compose files include the `./tts_audio:/app/tts_audio` volume, so leave the path empty. With an older compose file, add that volume or set the path to another mounted location (otherwise the admin card shows "unavailable" with the reason).
 * If a restart or deploy interrupts a job, it resumes on the next start and skips sentences that were already generated.
+
+### ⑤ Voice engine: Phonon (default) / Supertonic 3
+The default engine is **Gradium Phonon 40M Korean**. It reads novels more naturally, the model is about 75MB, and it generates fast (tens of times real time on WebGPU).
+
+* **License**: the Phonon weights are **CC BY-NC 4.0 (non-commercial use only)**. If your server is run for profit, set Settings → General → **Listening (TTS)** → **Voice engine** to **Supertonic 3** (commercial use allowed). The Listen settings sheet shows the credit and license. The runtime (`static/lib/phonon-tts`, npm `phonon-tts`) is MIT OR Apache-2.0.
+* **Nothing to configure**: the server downloads the model once from a mirror on the BookOasis_stable releases (unchanged originals), checks its sha256, keeps it in `cache/tts_models/phonon-40m-ko/<revision>/` and serves it from the same origin. Each browser downloads it once and keeps it. If a firewall blocks outbound traffic, allow HTTPS (443) to `github.com`, `objects.githubusercontent.com` and `huggingface.co` (voice files).
+* **If the mirror is unreachable**: put a read token of a Hugging Face account that accepted the terms of [gradium/phonon-40m-ko](https://huggingface.co/gradium/phonon-40m-ko) in the environment variable `TTS_PHONON_HF_TOKEN`; the server then downloads from the official repository. Only the server uses the token; it is never sent to browsers.
+* **Voices and speed**: six voices (female: Yerin, Mijin, Hyesun; male: Hyunwoo, Jinwoo, Kyungmin) and no quality setting. Speed is applied as playback rate, so changing it does not regenerate audio.
+* **If it fails**: when the model cannot be downloaded, the Listen screen says so and uses Supertonic 3.
+* **Server pre-generation**: while Phonon is the engine, ④ is unavailable (its menu and the "Ready to Listen" list are hidden). Switch the engine to Supertonic 3 if you need pre-generation. Server-side Phonon synthesis is planned for a later version. Audio made earlier is not deleted.
 
 ---
 

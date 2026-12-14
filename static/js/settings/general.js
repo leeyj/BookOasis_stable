@@ -379,6 +379,8 @@ export async function loadGeneralSettings() {
       if (mcpWriteEnabledEl) mcpWriteEnabledEl.value = s.MCP_WRITE_ENABLED || '0';
 
       // 듣기(TTS) 서버 미리 만들기
+      const ttsEngineEl = document.getElementById('setting-tts-engine');
+      if (ttsEngineEl) ttsEngineEl.value = s.TTS_ENGINE === 'supertonic' ? 'supertonic' : 'phonon';
       const ttsPregenEl = document.getElementById('setting-tts-pregen-enabled');
       if (ttsPregenEl) ttsPregenEl.value = s.TTS_PREGEN_ENABLED || '0';
       const ttsPregenThreadsEl = document.getElementById('setting-tts-pregen-threads');
@@ -457,6 +459,7 @@ export async function submitGeneralSettings(event) {
   const hddAggressiveWarmup = document.getElementById('setting-hdd-aggressive-warmup')?.checked ? '1' : '0';
   const proxyAuth = document.getElementById('setting-proxy-header-auth')?.value || '0';
   const mcpWriteEnabled = document.getElementById('setting-mcp-write-enabled')?.value || '0';
+  const ttsEngine = document.getElementById('setting-tts-engine')?.value || 'phonon';
   const ttsPregenEnabled = document.getElementById('setting-tts-pregen-enabled')?.value || '0';
   const ttsPregenThreads = document.getElementById('setting-tts-pregen-threads')?.value || '2';
   const ttsPregenQuality = document.getElementById('setting-tts-pregen-quality')?.value || 'standard';
@@ -508,6 +511,7 @@ export async function submitGeneralSettings(event) {
       api.updateSystemSetting('TTS_PREGEN_DISK_GB', ttsPregenDiskGb),
       api.updateSystemSetting('TTS_AUDIO_ROOT', ttsAudioRoot),
       api.updateSystemSetting('TTS_PREGEN_ENABLED', ttsPregenEnabled),
+      api.updateSystemSetting('TTS_ENGINE', ttsEngine),
       api.updateSystemSetting('RCLONE_RC_URL', rcloneRcUrl),
       api.updateSystemSetting('FFMPEG_TRANSCODE_ARGS', ffmpegTranscodeArgs),
       api.updateSystemSetting('FFMPEG_VAAPI_ARGS', ffmpegVaapiArgs),

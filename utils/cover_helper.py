@@ -5,6 +5,7 @@ import hashlib
 import contextlib
 import contextvars
 import functools
+import threading
 
 
 # Poster cache folder name per db_type. Only these keep per-library poster caches (covers/<name>/<library_id>).
@@ -218,7 +219,8 @@ def cache_poster_at_scan(poster_source, category, library_id=None, preloaded_byt
     없으면 기존 지연 생성 함수(get_or_cache_remote_poster_webp)로 폴더 이미지·로컬 곡 내장 아트를 읽어 만든다.
     원격 곡 파일은 호출부(스캐너)가 넘기지 않는다(태그만 읽어도 곡 전체를 받게 됨).
     URL 포스터는 여기서만 받는다(화면 요청은 받지 않음). 캐시가 있으면 'kept', 받기 실패 기록(.fail)이 있으면
-    다시 받지 않고 'failed' - .fail은 강제 재스캔(drop_outdated_poster_cache)이 지운다."""
+    다시 받지 않고 'failed' - .fail은 강제 재스캔(drop_outdated_poster_cache)이 지운다. 호스트에 닿지 못하면
+    'deferred'(.fail 없음 - 다음 스캔이 다시 시도)."""
     if not poster_source:
         return 'skipped'
     try:
@@ -250,25 +252,29 @@ def rebuild_poster_cache(poster_source, category, library_id=None, preloaded_byt
     """Cover-only scan: rebuild the poster cache even when it looks current (same rule as the book
     cover scan, which re-extracts every cover). Clears the .fail/.none markers on success.
     Result: 'made' / 'none' (source has no image) / 'skipped' (no source, or a remote track file
-    with skip_audio_reads) / 'failed' (source unreadable or download failed).
-    The existing cache is only replaced after new bytes are in hand, so an unreachable mount or a
-    dead URL keeps the cover that is already shown."""
+    with skip_audio_reads) / 'failed' (source unreadable or download failed) / 'kept' (URL poster
+    whose cache exists - same URL, same image, not downloaded again) / 'deferred' (URL host
+    unreachable in this scan; no .fail, the next scan tries again).
+    The existing cache is only replaced after new bytes are in hand, so an unreachable mount
+    keeps the cover that is already shown."""
     if not poster_source:
         return 'skipped'
     source = str(poster_source)
     try:
         cache_dir, cache_path, none_marker, sig_path = _poster_cache_paths(source, category, library_id)
         if source.startswith(('http://', 'https://')):
-            host = _url_host(source)
+            # 같은 주소면 같은 그림이다(캐시 키 = 주소 해시): 있는 캐시는 다시 받지 않는다. 그래서 표지 새로고침은
+            # URL 표지에서 '빠진 것만 받기'가 되고, 예전 .fail(시도도 안 하고 남은 것 포함)도 여기서 한 번 다시 받는다.
+            if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
+                return 'kept'
             failed_hosts = _scan_failed_hosts.get()
-            if failed_hosts is not None and host and host in failed_hosts:
-                return 'failed'
-            img_data, host_down = _fetch_public_image_ex(source, REMOTE_POSTER_MAX_BYTES, SCAN_POSTER_FETCH_TIMEOUT, 'Remote poster')
+            if _host_deferred(failed_hosts, _url_host(source)):
+                return 'deferred'
+            img_data, host_down = _scan_fetch(source, failed_hosts)
             if not img_data:
-                if host_down and failed_hosts is not None and host:
-                    failed_hosts.add(host)
-                if not os.path.exists(cache_path):
-                    _mark_fetch_failure(cache_path)
+                if host_down:
+                    return 'deferred'
+                _mark_fetch_failure(cache_path)
                 return 'failed'
             os.makedirs(cache_dir, exist_ok=True)
             return 'made' if _write_poster_cache(source, img_data, cache_path, sig_path, none_marker, None) else 'failed'
@@ -316,32 +322,84 @@ REMOTE_POSTER_MAX_BYTES = 10 * 1024 * 1024
 
 
 # URL 포스터 받기 실패 기록(.fail). 시간으로 풀리지 않는다(사용자 결정 2026-11-30): 죽은 주소는 저절로 살아나지
-# 않는다. 받기는 스캔만 하며(화면 요청은 받지 않음), .fail이 있으면 스캔도 다시 받지 않는다. 지우는 곳은
-# 강제 재스캔(drop_outdated_poster_cache)뿐이며, 주소가 바뀌면 캐시 키(해시)가 달라 자동으로 다시 시도한다.
+# 않는다. 그래서 .fail은 호스트가 응답했는데 받지 못한 주소(404 등 HTTP 오류, 이미지가 아님)에만 남긴다 -
+# 연결 실패·시간 초과·호스트 쉬는 중은 'deferred'(2026-12-14). 받기는 스캔만 하며(화면 요청은 받지 않음),
+# .fail이 있으면 일반 스캔은 다시 받지 않는다. 지우는 곳은 강제 재스캔(drop_outdated_poster_cache)과 표지
+# 새로고침(rebuild_poster_cache)이며, 주소가 바뀌면 캐시 키(해시)가 달라 자동으로 다시 시도한다.
 def _fail_marker_path(cache_path):
     return cache_path[:-len('.webp')] + '.fail'
 
 
+# .fail 내용 형식. 3.2.9부터 'v2 <epoch>'. 그 전 형식(숫자만)에는 호스트를 건너뛰며 시도도 안 하고 쓴 것이 섞여 있어
+# (커뮤니티 보고: 한 서버에 9만여 개) 죽은 주소라는 근거가 없다 - 실패로 보지 않고 다음 스캔이 한 번 다시 받는다.
+# 다시 실패하면 v2로 덮여 그 뒤로는 다시 받지 않는다. 일반 스캔이 어차피 도는 폴더에서 받으므로 별도 작업이 필요 없다.
+_FAIL_MARKER_VERSION = 'v2'
+
+
 def _mark_fetch_failure(cache_path):
-    """URL 포스터 받기 실패 시각(epoch 초, 진단용)을 .fail에 남긴다."""
+    """URL 포스터 받기 실패를 .fail에 남긴다('v2 <epoch 초>', 시각은 진단용)."""
     try:
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     except OSError:
         return
-    _write_text(_fail_marker_path(cache_path), str(int(time.time())))
+    _write_text(_fail_marker_path(cache_path), f'{_FAIL_MARKER_VERSION} {int(time.time())}')
 
 
 def _has_fetch_failure(cache_path):
-    return os.path.exists(_fail_marker_path(cache_path))
+    """받기 실패 기록이 있으면 True. 3.2.9 이전 형식(숫자만)은 False - 한 번 다시 받게 한다."""
+    marker = _fail_marker_path(cache_path)
+    if not os.path.exists(marker):
+        return False
+    return (_read_text(marker) or '').startswith(_FAIL_MARKER_VERSION + ' ')
 
 
 # 스캔 때 URL 포스터 받기: 연결 3초 / 읽기 10초(2026-11-30 결정). 응답 없는 주소는 IPv4·IPv6를 차례로 시도해
 # 예전 5초 하나로는 주소당 약 10초가 걸렸다. 연결되면 큰 이미지도 받을 수 있게 읽기는 넉넉히 둔다.
 SCAN_POSTER_FETCH_TIMEOUT = (3, 10)
 
-# 한 카테고리 스캔 동안 연결 실패·시간 초과가 난 호스트. 같은 호스트의 나머지 주소는 기다리지 않고 바로 .fail
-# (CDN이 통째로 막혔거나 인터넷이 끊긴 서버에서 주소마다 시간 초과를 겪지 않게). 404 같은 HTTP 오류는 그 주소만.
+# 한 카테고리 스캔 동안 연결 실패·시간 초과가 난 호스트 -> 다시 시도해 볼 시각(monotonic). 그때까지 같은 호스트의
+# 나머지 주소는 기다리지 않고 'deferred'(CDN이 통째로 막혔거나 인터넷이 끊긴 서버에서 주소마다 시간 초과를 겪지 않게).
+# 'deferred'는 .fail을 남기지 않는다: 시도하지 않은 주소는 죽은 주소가 아니다(2026-12-14, 커뮤니티 보고 - 한 번의
+# 시간 초과로 같은 CDN 주소 9만여 개가 영구 .fail이 됐다). 쉬는 시간이 지나면 다음 주소 하나가 시험 요청이 되고,
+# 호스트가 응답하면(404 포함) 막힘이 풀린다. 404 같은 HTTP 오류는 그 주소만 .fail.
 _scan_failed_hosts = contextvars.ContextVar('scan_failed_poster_hosts', default=None)
+HOST_RETRY_AFTER_SEC = 60
+
+# 같은 호스트에 스캔이 보내는 요청 사이 최소 간격(초당 2건). 수십만 개를 쉬지 않고 받다가 CDN이 끊는 것을 막는다.
+HOST_MIN_INTERVAL_SEC = 0.5
+_host_next_slot = {}
+_host_slot_lock = threading.Lock()
+
+
+def _wait_host_slot(host):
+    if not host:
+        return
+    with _host_slot_lock:
+        now = time.monotonic()
+        slot = max(now, _host_next_slot.get(host, 0.0))
+        _host_next_slot[host] = slot + HOST_MIN_INTERVAL_SEC
+    if slot > now:
+        time.sleep(slot - now)
+
+
+def _host_deferred(failed_hosts, host):
+    """이 스캔에서 아직 쉬는 중인 호스트면 True(받지 않음)."""
+    if failed_hosts is None or not host or host not in failed_hosts:
+        return False
+    return time.monotonic() < failed_hosts[host]
+
+
+def _scan_fetch(url, failed_hosts):
+    """스캔용 URL 받기: 호스트 간격을 지키고, 결과로 호스트 막힘을 갱신한다. (bytes or None, host_down)"""
+    host = _url_host(url)
+    _wait_host_slot(host)
+    img_data, host_down = _fetch_public_image_ex(url, REMOTE_POSTER_MAX_BYTES, SCAN_POSTER_FETCH_TIMEOUT, 'Remote poster')
+    if failed_hosts is not None and host:
+        if host_down:
+            failed_hosts[host] = time.monotonic() + HOST_RETRY_AFTER_SEC
+        else:
+            failed_hosts.pop(host, None)
+    return img_data, host_down
 
 
 @contextlib.contextmanager
@@ -350,7 +408,7 @@ def poster_fetch_scope():
     if _scan_failed_hosts.get() is not None:
         yield
         return
-    token = _scan_failed_hosts.set(set())
+    token = _scan_failed_hosts.set({})
     try:
         yield
     finally:
@@ -379,16 +437,14 @@ def _cache_url_poster_at_scan(url, category, library_id):
         return 'kept'
     if _has_fetch_failure(cache_path):
         return 'failed'
-    host = _url_host(url)
     failed_hosts = _scan_failed_hosts.get()
-    if failed_hosts is not None and host and host in failed_hosts:
-        print(f"[Cover-Cache] Remote poster skipped - host unreachable earlier in this scan ({url})")
-        _mark_fetch_failure(cache_path)
-        return 'failed'
-    img_data, host_down = _fetch_public_image_ex(url, REMOTE_POSTER_MAX_BYTES, SCAN_POSTER_FETCH_TIMEOUT, 'Remote poster')
+    if _host_deferred(failed_hosts, _url_host(url)):
+        print(f"[Cover-Cache] Remote poster deferred - host unreachable earlier in this scan ({url})")
+        return 'deferred'
+    img_data, host_down = _scan_fetch(url, failed_hosts)
     if not img_data:
-        if host_down and failed_hosts is not None and host:
-            failed_hosts.add(host)
+        if host_down:
+            return 'deferred'  # 연결 실패·시간 초과는 일시 장애 - 다음 스캔이 다시 시도한다
         _mark_fetch_failure(cache_path)
         return 'failed'
     os.makedirs(cache_dir, exist_ok=True)

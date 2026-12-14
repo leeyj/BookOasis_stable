@@ -83,7 +83,8 @@ def tts_player():
         denied = _check_access(request.args.get('db_type', 'general'), book_id)
         if denied:
             return denied
-    response = make_response(render_template('tts_player.html', tts_pregen_enabled=pregen.is_enabled()))
+    response = make_response(render_template('tts_player.html', tts_pregen_enabled=pregen.is_enabled(),
+                                             tts_engine='phonon' if assets.phonon_enabled() else 'supertonic'))
     response.headers['Cache-Control'] = 'no-store'
     return assets.cross_origin_isolate(response)
 
@@ -113,6 +114,55 @@ def tts_model_file(name):
         return jsonify({'success': False, 'error': f'model download failed: {e}'}), 502
     return send_from_directory(assets.MODEL_DIR, name, mimetype='application/octet-stream',
                                max_age=86400 * 30, conditional=True)
+
+
+# ---- Phonon (선택 엔진, services/tts_asset_service.py) ----
+@tts_bp.route('/tts/phonon/lib/<version>/<path:name>', methods=['GET'])
+@login_required
+def tts_phonon_lib_file(version, name):
+    """phonon-tts 런타임. 워커(스레드 포함)도 격리된 페이지에서 떠야 하므로 ORT처럼 COEP 헤더를 붙여 내준다.
+    URL의 버전은 브라우저 캐시를 끊는 용도다."""
+    if version != assets.PHONON_LIB_VERSION or not (name.endswith('.js') or name.endswith('.wasm')):
+        return Response(status=404)
+    mimetype = 'application/wasm' if name.endswith('.wasm') else 'text/javascript'
+    response = send_from_directory(assets.PHONON_LIB_DIR, name, mimetype=mimetype, max_age=86400 * 30)
+    response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    return assets.cross_origin_isolate(response)
+
+
+def _phonon_send(path):
+    response = send_from_directory(os.path.dirname(path), os.path.basename(path), mimetype='application/octet-stream',
+                                   max_age=86400 * 30, conditional=True)
+    response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    return response
+
+
+@tts_bp.route('/tts/phonon/model/<revision>/<name>', methods=['GET'])
+@login_required
+def tts_phonon_model_file(revision, name):
+    """gated 모델 파일 — 서버가 관리자의 토큰으로 받아 둔 것을 내준다. 토큰이 없는 서버에는 없다."""
+    if not assets.phonon_enabled() or revision != assets.PHONON_REVISION or name not in assets.PHONON_FILES:
+        return Response(status=404)
+    try:
+        path = assets.ensure_phonon_file(name)
+    except Exception as e:
+        # 토큰 값은 예외 문구에 들어가지 않는다 (requests는 URL만 적는다)
+        print(f"[TTS] Phonon model download failed ({name}): {e}")
+        return jsonify({'success': False, 'error': f'model download failed: {e}'}), 502
+    return _phonon_send(path)
+
+
+@tts_bp.route('/tts/phonon/voice/<revision>/<voice>.safetensors', methods=['GET'])
+@login_required
+def tts_phonon_voice_file(revision, voice):
+    if not assets.phonon_enabled() or revision != assets.PHONON_VOICES_REVISION or voice not in assets.PHONON_VOICE_FILES:
+        return Response(status=404)
+    try:
+        path = assets.ensure_phonon_voice(voice)
+    except Exception as e:
+        print(f"[TTS] Phonon voice download failed ({voice}): {e}")
+        return jsonify({'success': False, 'error': f'voice download failed: {e}'}), 502
+    return _phonon_send(path)
 
 
 # ---- 서버 미리 만들기 (services/tts_pregen_service.py) ----

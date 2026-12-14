@@ -363,9 +363,22 @@
                             <div style="background: rgba(var(--app-panel-rgb), 0.4); border: 1px solid rgba(167, 139, 250, 0.25); border-radius: 8px; padding: 1.25rem;">
                                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1.2rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 0.6rem;">
                                     <i class="lc lc-headphones" style="color: #a78bfa; font-size: 1.1rem;"></i>
-                                    <h4 style="margin: 0; color: var(--app-text-primary); font-size: 1rem; font-weight: 700;" data-i18n="settings.gen_section_tts_pregen">듣기 서버 미리 만들기</h4>
+                                    <h4 style="margin: 0; color: var(--app-text-primary); font-size: 1rem; font-weight: 700;" data-i18n="settings.gen_section_tts_pregen">듣기 (TTS)</h4>
                                 </div>
                                 <div style="display: flex; flex-direction: column; gap: 1.2rem;">
+                                    <div class="library-form-group">
+                                        <label for="setting-tts-engine" style="font-weight: 700; color: var(--app-text-primary); font-size: 0.9rem; margin-bottom: 0.4rem; display: block;">
+                                            <i class="lc lc-mic" style="color: #a78bfa; margin-right: 0.3rem;"></i> <span data-i18n="settings.gen_tts_engine_label">음성 엔진</span>
+                                        </label>
+                                        <select id="setting-tts-engine" name="TTS_ENGINE" style="width: 100%; max-width: 480px; background: rgba(var(--app-panel-rgb), 0.6); border: 1px solid rgba(var(--app-panel-border-rgb), 0.1); color: var(--app-text-primary); padding: 0.6rem 0.8rem; border-radius: 6px; outline: none; cursor: pointer;">
+                                            <option value="phonon" data-i18n="settings.gen_tts_engine_phonon">Phonon 40M (기본값, 자연스러운 낭독 · 비상업적 이용만)</option>
+                                            <option value="supertonic" data-i18n="settings.gen_tts_engine_supertonic">Supertonic 3 (상업적 이용 가능 · 서버 미리 만들기 지원)</option>
+                                        </select>
+                                        <p style="font-size: 0.78rem; color: var(--app-text-muted); margin: 0.6rem 0 0 0; line-height: 1.45;" data-i18n="settings.gen_tts_engine_desc">
+                                            Phonon(Gradium, 모델 약 75MB)은 CC BY-NC 4.0 라이선스라 비상업적 이용만 허용됩니다. Phonon을 쓰는 동안 서버 미리 만들기는 꺼집니다.
+                                            Supertonic 3(모델 약 400MB)은 상업적 이용이 가능합니다.
+                                        </p>
+                                    </div>
                                     <div class="library-form-group">
                                         <label for="setting-tts-pregen-enabled" style="font-weight: 700; color: var(--app-text-primary); font-size: 0.9rem; margin-bottom: 0.4rem; display: block;">
                                             <i class="lc lc-server" style="color: #a78bfa; margin-right: 0.3rem;"></i> <span data-i18n="settings.gen_tts_pregen_label">서버 미리 만들기 허용</span>

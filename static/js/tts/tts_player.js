@@ -9,6 +9,7 @@ import {
   MODEL_BASE, MODEL_FALLBACK_BASE, MODEL_REVISION, ONNX_MODELS, VOICES, modelUrl, htmlToText, segmentForTts, pieceAtOffset,
   resumableFetch, speakableText, paragraphRuns, isNearSilent, MIN_ALONE_CHARS, listenProgress, positionKey, lastChapterKey, loadResume, savePosition, AheadPlanner,
   pieceKey, MAX_PIECE_CHARS,
+  PHONON_LIB_URL, PHONON_VOICES, PHONON_DEFAULT_VOICE, phononModelSpec, phononModelUrl, phononText,
 } from '/static/js/tts/tts_core.js';
 import { loadHanjaReadings as loadSharedHanja, fetchEpubChapterText, isFillerSegments, submitPregen } from '/static/js/tts/tts_pregen_client.js';
 import { makeAnchor, resolveOffset, chunkStarts } from '/static/js/viewer/text_position_utils.js';
@@ -26,6 +27,13 @@ if (autoplayWanted) {
   try { history.replaceState(null, '', `${location.pathname}?${params}`); } catch (e) { /* 무시 */ }
 }
 const dbType = params.get('db_type') || 'general';
+// 듣기 엔진은 서버가 정한다: 관리자 설정 TTS_ENGINE (기본 'phonon', 또는 Supertonic 3).
+// Phonon을 못 불러오면 이 화면에서만 Supertonic으로 돌아간다(switchToSupertonic).
+let engine = document.body.dataset.engine === 'phonon' ? 'phonon' : 'supertonic';
+const isPhonon = () => engine === 'phonon';
+const engineVoices = () => (isPhonon() ? PHONON_VOICES.map(([v]) => v) : VOICES);
+const PHONON_TOTAL_BYTES = 75_000_000; // model.q8.gguf 74.5MB + 설정·토크나이저·목소리 몇백 KB
+const PHONON_CACHE_NAME = 'phonon-tts-v1'; // static/lib/phonon-tts/fetch.js CACHE_NAME
 const CACHE_NAME = `bo-tts-supertonic3-${MODEL_REVISION.slice(0, 8)}`;
 const TOTAL_MODEL_BYTES = 398_000_000;
 const SPEEDS = [0.9, 1.05, 1.2, 1.4];
@@ -88,7 +96,7 @@ const S = {
 };
 const PREGEN_ENABLED = document.body.dataset.pregen === '1';
 // 기본 음질은 보통(4): 좋음(8)과 차이를 거의 못 느끼는데 생성은 두 배 빠르다(2026-09-27). tts_pregen_client.js 기본값과 같아야 한다
-const settings = { voice: 'F1', steps: 4, speed: 1.05 };
+const settings = { voice: isPhonon() ? PHONON_DEFAULT_VOICE : 'F1', steps: 4, speed: 1.05 };
 let wake = null;
 const wakeGenerator = () => { if (wake) { const w = wake; wake = null; w(); } };
 // iOS는 WebGPU로 생성하면 화면이 꺼지는 즉시 멈추고, 켜 둬도 한동안 뒤 생성이 응답 없이 멈춘다.
@@ -255,7 +263,7 @@ async function fetchSync() {
   const saved = S.sync && S.sync.settings;
   if (saved) {
     // 다른 기기에서 쓰던 음성 설정을 이어받는다
-    if (saved.voice && VOICES.includes(saved.voice)) settings.voice = saved.voice;
+    if (saved.voice && engineVoices().includes(saved.voice)) settings.voice = saved.voice;
     if (STEPS.some(([v]) => v === Number(saved.steps))) settings.steps = Number(saved.steps);
     if (saved.speed) settings.speed = Number(saved.speed);
   }
@@ -311,6 +319,15 @@ function txtChunkStarts() {
 // ---- 모델 ----
 async function modelCached() {
   if (!('caches' in self)) return false;
+  if (isPhonon()) {
+    // phonon-tts가 절대 URL을 키로 Cache API에 둔다 (가중치만 보면 충분하다 — 나머지는 작다)
+    try {
+      const cache = await caches.open(PHONON_CACHE_NAME);
+      return !!(await cache.match(new URL(phononModelUrl('model.q8.gguf'), location.href).href));
+    } catch (e) {
+      return false;
+    }
+  }
   try {
     const cache = await caches.open(CACHE_NAME);
     const hits = await Promise.all(ONNX_MODELS.map((m) => cache.match(modelUrl(`onnx/${m}.onnx`))));
@@ -338,6 +355,7 @@ function loadHanjaReadings() {
 async function loadModel(hasWebGpu, cached) {
   loadHanjaReadings();
   if (S.loading || S.tts) return;
+  if (isPhonon()) { await loadPhonon(hasWebGpu, cached); return; }
   S.loading = true;
   $('modelCard').hidden = false;
   $('loadBtn').hidden = true;
@@ -420,6 +438,124 @@ async function loadModel(hasWebGpu, cached) {
   }
 }
 
+// ---- Phonon ----
+let phononLib = null; // 동적 import한 phonon-tts 모듈 (encodeWav)
+// WebGPU가 이 기기에서 시작하지 못하면(예: Adreno 7xx + Dawn/Vulkan, 2026-12-14 실측) 라이브러리는 CPU로 넘어가지만
+// 매번 가중치를 GPU에 올렸다 버리느라 로드가 늦다. 같은 런타임 버전에서는 기억해 두고 자동일 때 바로 CPU로 연다.
+const PHONON_GPU_FAIL_KEY = 'bo-tts-phonon-gpu-failed';
+
+function phononGpuKnownBad() {
+  try { return JSON.parse(storage?.getItem(PHONON_GPU_FAIL_KEY) || 'null')?.lib === PHONON_LIB_URL; } catch (e) { return false; }
+}
+
+function rememberPhononGpu(tts) {
+  try {
+    const reason = String(tts.deviceReason || '');
+    if (tts.device === 'cpu' && reason.startsWith('WebGPU failed')) {
+      storage?.setItem(PHONON_GPU_FAIL_KEY, JSON.stringify({ lib: PHONON_LIB_URL, reason: reason.slice(0, 300) }));
+    } else if (tts.device === 'webgpu') {
+      storage?.removeItem(PHONON_GPU_FAIL_KEY);
+    }
+  } catch (e) { /* storage 없음 */ }
+}
+
+async function loadPhonon(hasWebGpu, cached) {
+  S.loading = true;
+  $('modelCard').hidden = false;
+  $('loadBtn').hidden = true;
+  $('mcTitle').textContent = t(cached ? 'model_opening' : 'model_downloading');
+  $('mcSub').textContent = t(cached ? 'model_opening_sub' : 'phonon_downloading_sub');
+  renderStatus();
+  const received = new Map();
+  const tl = performance.now();
+  let failed = null;
+  try {
+    phononLib = await import(PHONON_LIB_URL);
+    // iOS는 WebGPU로 생성하면 화면이 꺼질 때 멈춘다(Supertonic 실측) — 자동일 때 iOS는 CPU(WASM 워커)
+    const want = $('backend').value;
+    const gpuKnownBad = want === 'auto' && hasWebGpu && !IS_IOS && phononGpuKnownBad();
+    if (gpuKnownBad) log('WebGPU failed on this device before — opening Phonon on the CPU');
+    const device = want === 'webgpu' ? 'webgpu' : want === 'wasm' ? 'cpu' : (hasWebGpu && !IS_IOS && !gpuKnownBad ? 'auto' : 'cpu');
+    const open = (dev) => phononLib.PhononTTS.load({
+      lang: 'ko', model: phononModelSpec(), device: dev, voices: [settings.voice],
+      onProgress: ({ file, loaded }) => {
+        received.set(file, loaded);
+        const sum = [...received.values()].reduce((a, b) => a + b, 0);
+        $('dlBar').style.transform = `scaleX(${Math.min(1, sum / PHONON_TOTAL_BYTES)})`;
+        if (!cached) $('mcSub').textContent = t('model_progress', { got: Math.round(sum / 1e6), total: Math.round(PHONON_TOTAL_BYTES / 1e6) });
+      },
+    });
+    let tts;
+    try {
+      tts = await open(device);
+    } catch (e) {
+      // WebGPU를 직접 고른 경우 라이브러리는 CPU로 넘어가지 않고 실패한다 — 엔진을 바꾸기 전에 CPU로 한 번 더
+      if (device !== 'webgpu') throw e;
+      log(`Phonon WebGPU failed: ${e.message} — retrying on the CPU`);
+      tts = await open('cpu');
+      tts.deviceReason = `WebGPU failed to start: ${e.message}`;
+    }
+    rememberPhononGpu(tts);
+    S.tts = tts;
+    kv($('loadInfo'), {
+      'Engine': 'Phonon 40M (ko)',
+      'Backend': `${String(tts.device).toUpperCase()}${tts.deviceReason ? ` — ${tts.deviceReason}` : ''}`,
+      'Threads': `${tts.threads}${tts.threadsReason ? ` — ${tts.threadsReason}` : ''}`,
+      'Load': `${((performance.now() - tl) / 1000).toFixed(1)}s`,
+    });
+    log(`Phonon ready (${tts.device}, ${tts.threads} threads)`);
+    $('modelCard').hidden = true;
+    updateControls();
+    if (autoplayWanted) setTimeout(startAutoplay, 0);
+    if (S.genNeedsModel && S.active) { S.genNeedsModel = false; generatorLoop(S.token); }
+  } catch (e) {
+    failed = e;
+  } finally {
+    S.loading = false;
+    renderStatus();
+    renderPlayBtn();
+  }
+  if (!failed) return;
+  // 서버가 모델을 못 받았거나(외부 접속 차단 등, 서버 502), 브라우저가 wasm SIMD를 못 쓰는 경우
+  log(`Phonon load failed: ${failed.message} — falling back to Supertonic`);
+  toast(t('phonon_fallback'));
+  switchToSupertonic();
+  if (await modelCached()) {
+    await loadModel(hasWebGpu, true);
+  } else {
+    $('mcTitle').textContent = t('model_needed');
+    $('mcSub').textContent = t('model_needed_sub');
+    $('loadBtn').textContent = t('model_download');
+    $('loadBtn').hidden = false;
+    $('modelCard').hidden = false;
+  }
+}
+
+function switchToSupertonic() {
+  engine = 'supertonic';
+  if (!VOICES.includes(settings.voice)) settings.voice = 'F1';
+  applyRate();
+  applyEngineUi();
+  renderSettings();
+  refreshServerAudio();
+}
+
+// Phonon은 속도 조건을 모델을 불러올 때만 받는다 → 속도는 <audio> 재생 속도로 맞춘다(음 높이 유지).
+// 그래서 Phonon은 속도를 바꿔도 다시 만들지 않는다. Supertonic은 합성할 때 속도를 넣으므로 1배로 튼다.
+function applyRate() {
+  const rate = isPhonon() ? settings.speed : 1;
+  player.preservesPitch = true;
+  player.defaultPlaybackRate = rate;
+  player.playbackRate = rate;
+}
+
+function applyEngineUi() {
+  $('stepsGroup').closest('.field').hidden = isPhonon();
+  $('voiceGroup').style.gridTemplateColumns = isPhonon() ? 'repeat(3, 1fr)' : '';
+  $('engineNote').hidden = !isPhonon();
+  if (!S.tts && !S.loading) $('mcSub').textContent = t(isPhonon() ? 'phonon_needed_sub' : 'model_needed_sub');
+}
+
 // ORT 프록시는 입력 텐서의 버퍼를 워커로 옮겨(transfer) 원본을 비운다. st_helper는 음성 스타일·문장
 // 텐서를 여러 번 넘기므로 두 번째부터 "The object can not be cloned"로 실패한다(iPad 실측) → 넘길 때마다 복사본을 준다.
 function copyingInputs(session) {
@@ -460,7 +596,8 @@ function refreshServerAudio() {
   S.server = new Map();
   serverKeys = [];
   serverWaitGaveUp = false;
-  if (!self.crypto?.subtle || !S.pieces.length) { S.serverReady = Promise.resolve(); return S.serverReady; }
+  // Phonon 음성은 서버에 미리 만들지 않는다(서버 엔진은 Supertonic) — 조각 키가 맞을 일이 없으니 묻지 않는다
+  if (isPhonon() || !self.crypto?.subtle || !S.pieces.length) { S.serverReady = Promise.resolve(); return S.serverReady; }
   const pieces = S.pieces;
   const conf = { voice: settings.voice, steps: settings.steps, speed: settings.speed };
   S.serverReady = (async () => {
@@ -664,6 +801,10 @@ async function generatorLoop(token) {
       if (token !== S.token) return;
     }
     await loadHanjaReadings();
+    if (isPhonon()) {
+      if (!(await generatePhonon(i, token))) return;
+      continue;
+    }
     const style = await ensureStyle();
     const { steps, speed } = settings;
     const ts = performance.now();
@@ -695,6 +836,39 @@ async function generatorLoop(token) {
   }
 }
 
+// Phonon으로 조각 하나를 만들어 S.clips에 넣는다. 위치가 바뀌어 버려야 하면 false.
+async function generatePhonon(i, token) {
+  const ts = performance.now();
+  const ac = new AbortController();
+  S.genAbort = ac;
+  let pcm;
+  try {
+    const input = phononText(speakableText(S.pieces[i], hanjaReadings));
+    pcm = await S.tts.synth(input, { voice: settings.voice, signal: ac.signal });
+  } catch (e) {
+    if (token !== S.token) return false;
+    log(`Piece ${i + 1} generation failed: ${e.message} — skipped`);
+    S.genNext = i + 1;
+    return true;
+  } finally {
+    if (S.genAbort === ac) S.genAbort = null;
+  }
+  if (token !== S.token) return false; // 그 사이 위치가 바뀌었으면 버린다
+  const genSec = (performance.now() - ts) / 1000;
+  const sr = S.tts.sampleRate;
+  const wav = new Float32Array(pcm.length + Math.floor(0.25 * sr));
+  wav.set(pcm);
+  const audioSec = wav.length / sr;
+  S.clips.set(i, { url: URL.createObjectURL(phononLib.encodeWav(wav, sr)), audioSec });
+  planner.onGenerated(i, audioSec);
+  S.genSec += genSec; S.audioSec += audioSec;
+  S.genNext = i + 1;
+  renderStats();
+  if (document.hidden || i < 3) log(`Generated #${i + 1} ${genSec.toFixed(1)}s${document.hidden ? ' (screen off)' : ''}`);
+  if (S.waiting && S.cur === i) playCurrent();
+  return true;
+}
+
 function playCurrent() {
   const clip = S.clips.get(S.cur);
   renderNow();
@@ -717,6 +891,7 @@ function playCurrent() {
   reportListen();
   player.dataset.prime = '0';
   player.src = clip.url;
+  applyRate(); // src를 바꾸면 재생 속도가 defaultPlaybackRate로 돌아간다
   const offset = S.pendingOffset;
   S.pendingOffset = 0;
   if (offset > 0 && offset < clip.audioSec - 0.5) {
@@ -731,6 +906,7 @@ function playCurrent() {
 function restartAt(i, keepOffset = false) {
   if (!keepOffset) S.pendingOffset = 0; // 사용자가 위치/설정을 바꾸면 조각 처음부터
   S.token++;
+  S.genAbort?.abort(); // Phonon은 요청을 차례로 처리하므로 버릴 조각을 끝까지 만들지 않게 멈춘다
   wakeGenerator();
   if (S.active && player.dataset.prime !== '1') player.pause();
   clearClips();
@@ -888,7 +1064,7 @@ async function changeChapter(idx, keepPlaying) {
   book.chapter = idx;
   try { storage?.setItem(lastChapterKey(dbType, bookId), String(idx)); } catch (e) { /* 무시 */ }
   const wasActive = keepPlaying && S.active;
-  S.token++; wakeGenerator(); clearClips(); S.active = false;
+  S.token++; S.genAbort?.abort(); wakeGenerator(); clearClips(); S.active = false;
   follow(true, false);
   await loadText();
   if (wasActive) { S.active = true; setMediaSession(); restartAt(S.cur, true); }
@@ -997,7 +1173,7 @@ function renderStats() {
     'Buffer': `${Math.round(planner.bufferedSec)}s`,
     'Generation speed': S.genSec > 0 ? `${(S.audioSec / S.genSec).toFixed(1)}x` : '-',
     'Stalls': `${S.stalls}`,
-    'Settings': `${settings.voice} · quality ${settings.steps} · ${settings.speed}×`,
+    'Settings': isPhonon() ? `Phonon ${settings.voice} · ${settings.speed}×` : `${settings.voice} · quality ${settings.steps} · ${settings.speed}×`,
   });
 }
 
@@ -1092,6 +1268,11 @@ function segGroup(el, options, current, onPick) {
 function changeVoice(patch) {
   Object.assign(settings, patch);
   $('speedBtn').textContent = `${settings.speed}×`;
+  if (isPhonon() && Object.keys(patch).every((k) => k === 'speed')) {
+    applyRate();
+    renderStats();
+    return;
+  }
   S.genSec = 0; S.audioSec = 0;
   renderStats();
   refreshServerAudio();
@@ -1100,7 +1281,10 @@ function changeVoice(patch) {
 }
 
 function renderSettings() {
-  segGroup($('voiceGroup'), VOICES.map((v) => [v, t(v.startsWith('F') ? 'voice_female' : 'voice_male', { n: v.slice(1) })]), settings.voice, (v) => changeVoice({ voice: v }));
+  const voices = isPhonon()
+    ? PHONON_VOICES.map(([v, g]) => [v, t(g === 'F' ? 'voice_female_named' : 'voice_male_named', { name: v })])
+    : VOICES.map((v) => [v, t(v.startsWith('F') ? 'voice_female' : 'voice_male', { n: v.slice(1) })]);
+  segGroup($('voiceGroup'), voices, settings.voice, (v) => changeVoice({ voice: v }));
   segGroup($('speedGroup'), SPEEDS.map((v) => [v, `${v}×`]), settings.speed, (v) => changeVoice({ speed: v }));
   segGroup($('stepsGroup'), STEPS.map(([v, k]) => [v, t(k)]), settings.steps, (v) => changeVoice({ steps: v }));
   segGroup($('fontGroup'), FONT_SIZES.map((v) => [v, String(v)]), ui.fontSize, (v) => { ui.fontSize = v; saveUi(); applyUi(); renderNow({ instant: true }); });
@@ -1131,6 +1315,49 @@ $('chapterBtn').onclick = () => {
   openSheet('chapterSheet');
   $('chapterList').querySelector('[aria-current]')?.scrollIntoView({ block: 'center' });
 };
+
+// ---- 숨은 헌사 ----
+// 듣기 엔진을 Phonon으로 바꾸게 된 계기. PC는 0을 다섯 번 연달아, 모바일은 설정 시트 제목("듣기 설정")을
+// 다섯 번 연달아 누르면 나온다. 문구는 일부러 한국어 그대로 둔다(번역하지 않음). 누르면 닫힌다.
+const DEDICATION = '(독립유공자의 후손이신) 조은정 여사님의 점자도서 제작에 조금이라도 도움이 되길 바랍니다.';
+function fiveInARow(windowMs = 2000) {
+  let times = [];
+  return () => {
+    const now = performance.now();
+    times = times.filter((at) => now - at < windowMs);
+    times.push(now);
+    if (times.length < 5) return false;
+    times = [];
+    return true;
+  };
+}
+const dedicationKey = fiveInARow();
+const dedicationTap = fiveInARow();
+let dedicationAudio = null;
+function showDedication() {
+  $('dedicationText').textContent = DEDICATION;
+  $('dedication').hidden = false;
+  speakDedication();
+}
+// 듣는 중이면 끊지 않는다. Phonon이 준비돼 있고 재생 중이 아닐 때만 읽어 준다.
+async function speakDedication() {
+  if (!isPhonon() || !S.tts || (S.active && !isPausedByUser())) return;
+  try {
+    const pcm = await S.tts.synth(phononText(DEDICATION), { voice: settings.voice });
+    if ($('dedication').hidden) return;
+    dedicationAudio = new Audio(URL.createObjectURL(phononLib.encodeWav(pcm, S.tts.sampleRate)));
+    dedicationAudio.play().catch(() => {});
+  } catch (e) { log(`Dedication speech failed: ${e.message}`); }
+}
+$('dedication').onclick = () => {
+  $('dedication').hidden = true;
+  dedicationAudio?.pause();
+  dedicationAudio = null;
+};
+window.addEventListener('keydown', (e) => {
+  if (e.key === '0' && !e.repeat && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && dedicationKey()) showDedication();
+});
+$('settingsSheet').querySelector('h3').addEventListener('click', () => { if (dedicationTap()) showDedication(); });
 
 // ---- 개발 로그 오버레이 ----
 $('devBtn').onclick = () => { closeSheets(); renderStats(); $('devOverlay').hidden = false; $('log').scrollTop = 1e9; };
@@ -1202,6 +1429,7 @@ function translatePage() {
 (async () => {
   try { await window.i18n?.init(); } catch (e) { /* 번역을 못 불러오면 템플릿의 한국어 그대로 */ }
   translatePage();
+  applyEngineUi();
   env.hasWebGpu = await detectEnv();
   if (!bookId) {
     placeholder(t('no_book_id'));

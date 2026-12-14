@@ -1,7 +1,7 @@
 // tts_pregen_client.js - 듣기 서버 미리 만들기 요청 (듣기 화면과 도서 메뉴가 같이 쓴다).
 // 책 전체를 듣기 화면과 똑같은 규칙(segmentForTts → speakableText)으로 조각내고 조각 키를 붙여 서버에 보낸다.
 // 규칙이 조금이라도 다르면 키가 안 맞아 미리 만든 음성을 못 쓰므로, 조각내는 코드는 여기 한 곳에만 둔다.
-import { htmlToText, segmentForTts, speakableText, pieceKey, pieceAtOffset, MIN_ALONE_CHARS, MAX_PIECE_CHARS } from './tts_core.js';
+import { htmlToText, segmentForTts, speakableText, pieceKey, pieceAtOffset, MIN_ALONE_CHARS, MAX_PIECE_CHARS, VOICES } from './tts_core.js';
 import { resolveOffset } from '../viewer/text_position_utils.js';
 
 // 듣기 화면의 기본 설정 (tts_player.js settings와 같아야 한다)
@@ -48,7 +48,8 @@ export async function savedListenState(dbType, bookId) {
     const data = await getJson(`/api/media/tts/position?${q(dbType, bookId)}&_ts=${Date.now()}`);
     const st = data?.state || {};
     const saved = st.settings || {};
-    if (saved.voice) settings.voice = saved.voice;
+    // 서버 미리 만들기는 Supertonic 목소리만 만든다 — Phonon으로 듣던 책(목소리 Hyesun 등)은 기본 목소리로
+    if (VOICES.includes(saved.voice)) settings.voice = saved.voice;
     if ([4, 8].includes(Number(saved.steps))) settings.steps = Number(saved.steps);
     if (saved.speed) settings.speed = Number(saved.speed);
     const pos = st.latest === 'read' ? st.read : st.latest === 'listen' ? st.listen : null;

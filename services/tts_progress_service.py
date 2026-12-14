@@ -11,7 +11,9 @@ import time
 from repositories.tts_progress_repository import TTSProgressRepository
 from services.reading_progress_service import ReadingProgressService
 
-VOICES = {'F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'}
+# Supertonic 목소리 + Phonon 한국어 목소리(services/tts_asset_service.PHONON_VOICE_FILES, MariaDB voice VARCHAR(8) 안)
+VOICES = {'F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5',
+          'Yerin', 'Mijin', 'Hyesun', 'Hyunwoo', 'Jinwoo', 'Kyungmin'}
 STEPS = {2, 4, 8}
 MAX_ANCHOR_CHARS = 200
 MAX_INT = 2_000_000_000

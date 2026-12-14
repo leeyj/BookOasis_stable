@@ -30,7 +30,7 @@ import time
 import traceback
 
 from repositories.tts_pregen_repository import TTSPregenRepository
-from services import tts_engine
+from services import tts_asset_service, tts_engine
 from services.settings_service import SettingsService
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -63,6 +63,10 @@ def _now_ms():
 
 # ---- 설정 ----
 def is_enabled():
+    # 듣기 엔진이 Phonon이면(관리자 설정 TTS_ENGINE, 기본값) 끈다 — 서버 엔진은 아직 Supertonic이라
+    # 만든 음성의 조각 키가 듣기 화면과 맞지 않는다. 이미 만든 음성의 조회·재생(lookup/read_piece)은 그대로 둔다.
+    if tts_asset_service.phonon_enabled():
+        return False
     return str(SettingsService.get('TTS_PREGEN_ENABLED', '0')).strip() in ('1', 'true', 'on', 'yes')
 
 
@@ -258,6 +262,8 @@ def cancel_job(db_type, job_id, user_id, is_admin):
 def admin_status():
     """관리자 화면: 사용 가능 여부와 대기/진행 작업 수, 캐시 크기 (일반+성인 합계)"""
     available, reason = tts_engine.availability()
+    if available and tts_asset_service.phonon_enabled():
+        available, reason = False, 'listen engine is Phonon (set the voice engine to Supertonic to use pre-generation)'
     root, root_reason = audio_root()
     if available and root_reason:
         available, reason = False, root_reason

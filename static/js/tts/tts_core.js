@@ -19,6 +19,44 @@ export async function pieceKey(text, { voice, steps, speed }) {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// ---- Phonon (선택 엔진) ----
+// 관리자 설정 TTS_ENGINE이 phonon(기본)이면 듣기 화면이 Phonon 40M 한국어로 합성한다 (services/tts_asset_service.py).
+// 모델(CC BY-NC 4.0, 미러)과 목소리는 서버가 받아 같은 출처로 내주고, 리비전이 URL에 들어가 브라우저 캐시 키가 된다.
+// 아래 세 값은 tts_asset_service.py의 PHONON_REVISION / PHONON_VOICES_REVISION / PHONON_LIB_VERSION과 같아야 한다.
+export const PHONON_REVISION = '465cbb073b089036a411a2b4884be569ef59cc3d';
+export const PHONON_VOICES_REVISION = 'bedb08b99d9e5470eb17fc0005b0049c7e54f748';
+export const PHONON_LIB_VERSION = '0.8.5';
+export const PHONON_LIB_URL = `/tts/phonon/lib/${PHONON_LIB_VERSION}/index.js`;
+// [이름, 성별] — gradium/phonon-voices의 한국어 목소리
+export const PHONON_VOICES = [
+  ['Yerin', 'F'], ['Mijin', 'F'], ['Hyesun', 'F'], ['Hyunwoo', 'M'], ['Jinwoo', 'M'], ['Kyungmin', 'M'],
+];
+export const PHONON_DEFAULT_VOICE = 'Hyesun';
+
+export function phononModelUrl(name) {
+  return `/tts/phonon/model/${PHONON_REVISION}/${name}`;
+}
+
+// phonon-tts PhononTTS.load({ model })에 넘기는 ModelSpec
+export function phononModelSpec() {
+  return {
+    weights: { q8: phononModelUrl('model.q8.gguf') },
+    tokenizer: phononModelUrl('tokenizer.json'),
+    config: phononModelUrl('config.json'),
+    voices: Object.fromEntries(PHONON_VOICES.map(([name]) => [name, `/tts/phonon/voice/${PHONON_VOICES_REVISION}/${name}.safetensors`])),
+    defaultVoice: PHONON_DEFAULT_VOICE,
+  };
+}
+
+// Phonon은 괄호 기호를 소리 내어 읽는다(2026-12-14 사용자 청취). 한자 병기는 speakableText가 이미 뺐고,
+// 남은 괄호(속마음 "(아, 아뿔싸…!)", "(주)" 등)는 기호만 빼고 안의 말은 읽는다. Supertonic 조각 키를 바꾸지 않도록
+// speakableText와 따로 두고 Phonon으로 합성할 때만 쓴다. 따옴표(「」『』“”)는 건드리지 않는다.
+const BRACKETS = /[()（）[\]［］{}｛｝〈〉《》<>]/g;
+export function phononText(text) {
+  const out = String(text || '').replace(BRACKETS, ' ').replace(/ {2,}/g, ' ').replace(/ ([,.!?…])/g, '$1').trim();
+  return SPEAKABLE.test(out) ? out : String(text || '');
+}
+
 export function modelUrl(path) {
   return `${MODEL_BASE}/${String(path).replace(/^\/+/, '')}`;
 }
