@@ -102,6 +102,12 @@
 - 보완: 같은 런타임 버전에서 WebGPU 실패를 localStorage(`bo-tts-phonon-gpu-failed`)에 기억해 두고, 다음 로드부터 자동일 때 바로 CPU로 연다. 백엔드를 WebGPU로 직접 고른 경우에도 실패하면 Supertonic으로 바꾸기 전에 CPU로 한 번 더 연다.
 - iPadOS(iPad mini, Safari, WebGPU 있음): 자동일 때 iOS는 CPU로 연다(설계대로 `CPU — requested`). 로드 1.9초, 생성 3.9배, 끊김 0.
 
+## WebGPU 제거 (2026-12-15, 3.3.0)
+- 결정(사용자): 3.2.9 배포 뒤 WebGPU 장애 보고가 많고 CPU로는 잘 된다고 해서, Phonon은 `device: 'cpu'`로 고정했다. 위의 실패 기억(`bo-tts-phonon-gpu-failed`)과 CPU 재시도는 지웠다.
+- Phonon 불러오기에 실패해 Supertonic으로 넘어간 경우도 자동이면 CPU로 연다(`switchToSupertonic`).
+- 장애 로그(3.2.9, 삼성 인터넷 31 / Adreno 8xx): WebGPU로 로드는 성공(3.0초)했지만 첫 조각 생성 중 GPU 장치가 끊겼다(`mapAsync ... [Device] is lost`, 로드 약 17초 뒤). 이후 조각이 모두 즉시 실패해 건너뛰어 소리가 나지 않았다. 로드 뒤의 실패라 CPU나 Supertonic으로 넘어가지 않는다. 시작 실패만 기억하던 보완으로는 막을 수 없는 경우였다.
+- 관리자가 Supertonic 3을 직접 고른 경우의 WebGPU는 그대로 둔다(CPU에서 느림). 벤더 파일 `static/lib/phonon-tts/gpu/`는 `worker.js`가 import하므로 지우지 않는다.
+
 ## 미러 릴리스 (2026-12-14)
 - BookOasis_stable 릴리스 `phonon-40m-ko-465cbb0`(Latest 아님, `v*` 태그가 아니라 Docker 빌드 없음)에 3개 파일을 올렸다.
 - 확인(실측): 로그인 없이 받은 세 파일의 sha256이 코드 고정값과 같다. .21 서버(토큰 없음)가 미러에서 받아 확인을 통과했다(모델 6.5초).

@@ -355,7 +355,7 @@ function loadHanjaReadings() {
 async function loadModel(hasWebGpu, cached) {
   loadHanjaReadings();
   if (S.loading || S.tts) return;
-  if (isPhonon()) { await loadPhonon(hasWebGpu, cached); return; }
+  if (isPhonon()) { await loadPhonon(cached); return; }
   S.loading = true;
   $('modelCard').hidden = false;
   $('loadBtn').hidden = true;
@@ -440,26 +440,7 @@ async function loadModel(hasWebGpu, cached) {
 
 // ---- Phonon ----
 let phononLib = null; // 동적 import한 phonon-tts 모듈 (encodeWav)
-// WebGPU가 이 기기에서 시작하지 못하면(예: Adreno 7xx + Dawn/Vulkan, 2026-12-14 실측) 라이브러리는 CPU로 넘어가지만
-// 매번 가중치를 GPU에 올렸다 버리느라 로드가 늦다. 같은 런타임 버전에서는 기억해 두고 자동일 때 바로 CPU로 연다.
-const PHONON_GPU_FAIL_KEY = 'bo-tts-phonon-gpu-failed';
-
-function phononGpuKnownBad() {
-  try { return JSON.parse(storage?.getItem(PHONON_GPU_FAIL_KEY) || 'null')?.lib === PHONON_LIB_URL; } catch (e) { return false; }
-}
-
-function rememberPhononGpu(tts) {
-  try {
-    const reason = String(tts.deviceReason || '');
-    if (tts.device === 'cpu' && reason.startsWith('WebGPU failed')) {
-      storage?.setItem(PHONON_GPU_FAIL_KEY, JSON.stringify({ lib: PHONON_LIB_URL, reason: reason.slice(0, 300) }));
-    } else if (tts.device === 'webgpu') {
-      storage?.removeItem(PHONON_GPU_FAIL_KEY);
-    }
-  } catch (e) { /* storage 없음 */ }
-}
-
-async function loadPhonon(hasWebGpu, cached) {
+async function loadPhonon(cached) {
   S.loading = true;
   $('modelCard').hidden = false;
   $('loadBtn').hidden = true;
@@ -471,13 +452,9 @@ async function loadPhonon(hasWebGpu, cached) {
   let failed = null;
   try {
     phononLib = await import(PHONON_LIB_URL);
-    // iOS는 WebGPU로 생성하면 화면이 꺼질 때 멈춘다(Supertonic 실측) — 자동일 때 iOS는 CPU(WASM 워커)
-    const want = $('backend').value;
-    const gpuKnownBad = want === 'auto' && hasWebGpu && !IS_IOS && phononGpuKnownBad();
-    if (gpuKnownBad) log('WebGPU failed on this device before — opening Phonon on the CPU');
-    const device = want === 'webgpu' ? 'webgpu' : want === 'wasm' ? 'cpu' : (hasWebGpu && !IS_IOS && !gpuKnownBad ? 'auto' : 'cpu');
-    const open = (dev) => phononLib.PhononTTS.load({
-      lang: 'ko', model: phononModelSpec(), device: dev, voices: [settings.voice],
+    // CPU(WASM 워커)로만 생성한다. WebGPU는 훨씬 빠르지만 기기·드라이버에 따라 장애가 많았다(3.2.9 사용자 보고, 3.3.0에서 뺌).
+    const tts = await phononLib.PhononTTS.load({
+      lang: 'ko', model: phononModelSpec(), device: 'cpu', voices: [settings.voice],
       onProgress: ({ file, loaded }) => {
         received.set(file, loaded);
         const sum = [...received.values()].reduce((a, b) => a + b, 0);
@@ -485,17 +462,6 @@ async function loadPhonon(hasWebGpu, cached) {
         if (!cached) $('mcSub').textContent = t('model_progress', { got: Math.round(sum / 1e6), total: Math.round(PHONON_TOTAL_BYTES / 1e6) });
       },
     });
-    let tts;
-    try {
-      tts = await open(device);
-    } catch (e) {
-      // WebGPU를 직접 고른 경우 라이브러리는 CPU로 넘어가지 않고 실패한다 — 엔진을 바꾸기 전에 CPU로 한 번 더
-      if (device !== 'webgpu') throw e;
-      log(`Phonon WebGPU failed: ${e.message} — retrying on the CPU`);
-      tts = await open('cpu');
-      tts.deviceReason = `WebGPU failed to start: ${e.message}`;
-    }
-    rememberPhononGpu(tts);
     S.tts = tts;
     kv($('loadInfo'), {
       'Engine': 'Phonon 40M (ko)',
@@ -521,7 +487,7 @@ async function loadPhonon(hasWebGpu, cached) {
   toast(t('phonon_fallback'));
   switchToSupertonic();
   if (await modelCached()) {
-    await loadModel(hasWebGpu, true);
+    await loadModel(env.hasWebGpu, true);
   } else {
     $('mcTitle').textContent = t('model_needed');
     $('mcSub').textContent = t('model_needed_sub');
@@ -533,6 +499,7 @@ async function loadPhonon(hasWebGpu, cached) {
 
 function switchToSupertonic() {
   engine = 'supertonic';
+  env.hasWebGpu = false; // 넘어온 Supertonic도 자동이면 CPU로 연다 — Phonon이 실패한 기기에서 GPU까지 겹쳐 막히지 않게
   if (!VOICES.includes(settings.voice)) settings.voice = 'F1';
   applyRate();
   applyEngineUi();
@@ -553,6 +520,7 @@ function applyEngineUi() {
   $('stepsGroup').closest('.field').hidden = isPhonon();
   $('voiceGroup').style.gridTemplateColumns = isPhonon() ? 'repeat(3, 1fr)' : '';
   $('engineNote').hidden = !isPhonon();
+  $('backendRow').hidden = isPhonon(); // Phonon은 CPU 고정
   if (!S.tts && !S.loading) $('mcSub').textContent = t(isPhonon() ? 'phonon_needed_sub' : 'model_needed_sub');
 }
 
