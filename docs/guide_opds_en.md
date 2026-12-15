@@ -61,7 +61,7 @@ Here are the configuration methods for popular external viewer apps that support
   5. Once successfully added, the BookOasis libraries will appear as a list. You can tap a book to download and start reading instantly.
 
 ### 🤖 Android (Android Phone / Tablet)
-* **Moon+ Reader / FBReader / Aldiko**, etc.
+* **Moon+ Reader / FBReader / Aldiko / Lector**, etc.
   1. Select **"Net Library"** from the left sidebar menu of the app.
   2. Click **"Add new catalog"**.
   3. Enter a name for the catalog (e.g., `BookOasis`) and fill in the URL field with `http://<SERVER_IP>:5930/opds`.
