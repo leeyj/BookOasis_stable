@@ -1,4 +1,6 @@
 # CHANGELOG
+## v3.3.1
+- (fix) 듣기(Phonon): "3명 → 세 명", "오후 3:40 → 오후 세 시 사십 분", "2~3명 → 두세 명"처럼 읽는 법이 분명한 숫자만 한글로 풀어 읽음 | Listen (Phonon): numbers with one clear Korean reading (people, ages, hours, clock times, "~" ranges) are now spelled out before synthesis
 ## v3.3.0
 - (fix) 듣기: 기기에 따라 장애가 잦던 Phonon의 WebGPU를 빼고 CPU로만 생성. Phonon을 못 불러와 Supertonic 3으로 넘어갈 때도 CPU 사용(Supertonic 3을 직접 고른 경우는 그대로) | Listen: Phonon now generates on the CPU only; WebGPU failed on many devices. The Supertonic 3 fallback also uses the CPU (unchanged when Supertonic 3 is selected)
 ## v3.2.9

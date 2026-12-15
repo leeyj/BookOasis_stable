@@ -48,12 +48,65 @@ export function phononModelSpec() {
   };
 }
 
+// ---- 숫자 읽기 (Phonon 전용) ----
+// Phonon은 "3명", "오후 3:40"을 숫자 그대로 모델에 넘기고, "2~3명"은 "2 약 3명"으로 잘못 바꾼다(2026-12-15 토큰으로 확인).
+// 읽는 법이 하나로 정해지는 것만 바꾸고 나머지는 원문대로 둔다. 번·장·대·권·쪽은 차례("제3장", "1번 출구", "20대")로도
+// 쓰여서 넣지 않았다. 규칙을 늘리기 전에 docs/tts_engine_review_phonon.md 의 오탐 목록을 볼 것.
+const NATIVE_ONES = ['', '한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
+const NATIVE_TENS = ['', '열', '스물', '서른', '마흔', '쉰', '예순', '일흔', '여든', '아흔'];
+const SINO_DIGITS = ['', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
+// n~n+1 을 묶어 읽는 말 (2~3명 → 두세 명)
+const NATIVE_PAIRS = ['', '한두', '두세', '서너', '네다섯', '대여섯', '예닐곱', '일고여덟', '여덟아홉'];
+const COUNT_MAX = { 명: 99, 살: 99, 시간: 24, 시: 12 };
+// 단위 뒤에 다른 단어가 이어지면(3시대, 1시리즈, 2명령) 단위가 아니다
+const COUNT_UNIT = '(시간(?![대표])|명(?![령제사곡품작소언문])|살(?![해림아았])'
+  + '|시(?=$|[^가-힣]|에|가|를|의|쯤|경|까지|부터|정각|반|로|이|였|면|와|나|만|인|입|보다))';
+// 앞이 숫자·소수·범위·영문·"제"에 붙어 있으면 건드리지 않는다
+const COUNT_START = '(?<![0-9A-Za-z:/~∼〜～–-]|[0-9][.,]|제)';
+const COUNT_RANGE = new RegExp(`${COUNT_START}([1-9][0-9]?)[~∼〜～]([1-9][0-9]?) ?${COUNT_UNIT}`, 'g');
+const COUNT_SINGLE = new RegExp(`${COUNT_START}([1-9][0-9]?) ?${COUNT_UNIT}`, 'g');
+// "3:16"은 성경 장절이나 점수일 수 있어, 때를 나타내는 말이 바로 앞에 있을 때만 시각으로 읽는다
+const CLOCK = /((?:오전|오후|새벽|아침|점심|저녁|밤|낮) ?)([01]?[0-9]|2[0-3]):([0-5][0-9])(?:[~∼〜～]([01]?[0-9]|2[0-3]):([0-5][0-9]))?(?![0-9:])/g;
+const DIGIT_RANGE = /([0-9](?:[가-힣]{1,2}|%)?)[~∼〜～](?=[0-9])/g;
+
+function nativeCount(n) {
+  return n === 20 ? '스무' : NATIVE_TENS[Math.floor(n / 10)] + NATIVE_ONES[n % 10];
+}
+
+function sinoUnder60(n) {
+  const tens = Math.floor(n / 10);
+  return (tens ? (tens > 1 ? SINO_DIGITS[tens] : '') + '십' : '') + SINO_DIGITS[n % 10];
+}
+
+function clockWords(hour, minute) {
+  const h = Number(hour);
+  const m = Number(minute);
+  const head = h === 0 ? '영' : h <= 12 ? nativeCount(h) : sinoUnder60(h);
+  return `${head} 시${m ? ` ${sinoUnder60(m)} 분` : ''}`;
+}
+
+export function koreanCounts(text) {
+  return String(text || '')
+    .replace(CLOCK, (_, when, h1, m1, h2, m2) => (
+      `${when}${clockWords(h1, m1)}${h2 === undefined ? '' : `에서 ${clockWords(h2, m2)}`}`))
+    .replace(COUNT_RANGE, (whole, a, b, unit) => {
+      const from = Number(a);
+      const to = Number(b);
+      if (from >= to || to > COUNT_MAX[unit]) return whole;
+      if (to === from + 1 && NATIVE_PAIRS[from]) return `${NATIVE_PAIRS[from]} ${unit}`;
+      return `${nativeCount(from)} ${unit}에서 ${nativeCount(to)} ${unit}`;
+    })
+    .replace(DIGIT_RANGE, '$1에서 ')
+    .replace(COUNT_SINGLE, (whole, n, unit) => (
+      Number(n) > COUNT_MAX[unit] ? whole : `${nativeCount(Number(n))} ${unit}`));
+}
+
 // Phonon은 괄호 기호를 소리 내어 읽는다(2026-12-14 사용자 청취). 한자 병기는 speakableText가 이미 뺐고,
 // 남은 괄호(속마음 "(아, 아뿔싸…!)", "(주)" 등)는 기호만 빼고 안의 말은 읽는다. Supertonic 조각 키를 바꾸지 않도록
 // speakableText와 따로 두고 Phonon으로 합성할 때만 쓴다. 따옴표(「」『』“”)는 건드리지 않는다.
 const BRACKETS = /[()（）[\]［］{}｛｝〈〉《》<>]/g;
 export function phononText(text) {
-  const out = String(text || '').replace(BRACKETS, ' ').replace(/ {2,}/g, ' ').replace(/ ([,.!?…])/g, '$1').trim();
+  const out = koreanCounts(String(text || '').replace(BRACKETS, ' ')).replace(/ {2,}/g, ' ').replace(/ ([,.!?…])/g, '$1').trim();
   return SPEAKABLE.test(out) ? out : String(text || '');
 }
 
