@@ -61,7 +61,7 @@ OPDS 카탈로그 기능을 지원하는 대표적인 외부 뷰어 앱의 설�
   5. 추가가 완료되면 BookOasis의 보관함들이 목록으로 노출되며, 책을 터치하여 바로 다운로드 및 독서를 시작할 수 있습니다.
 
 ### 🤖 Android (안드로이드 폰 / 태블릿)
-* **Moon+ Reader (문+ 리더) / FBReader / Aldiko** 등
+* **Moon+ Reader (문+ 리더) / FBReader / Aldiko / Lector** 등
   1. 앱의 좌측 사이드바 메뉴에서 **"네트워크 라이브러리(Net Library)"**를 선택합니다.
   2. **"새 책장 추가(Add new catalog)"**를 클릭합니다.
   3. 책장 이름(예: `BookOasis`)을 입력하고, 주소란에 `http://<서버_IP>:5930/opds`를 기입합니다.
