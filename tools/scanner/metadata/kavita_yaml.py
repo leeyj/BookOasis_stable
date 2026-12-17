@@ -55,7 +55,8 @@ def clean_html_tags(text):
     return html.unescape(cleaned).strip()
 
 
-def read_file_with_timeout(file_path, is_remote, timeout=10):
+# 권수가 많은 작품은 메타 파일이 수십 MB라 원격 폴더에서 10초 안에 다 받지 못한다.
+def read_file_with_timeout(file_path, is_remote, timeout=90):
     if not is_remote:
         try:
             with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
@@ -168,9 +169,15 @@ def _normalize_misaligned_sequence_siblings(content):
         j = i + 1
         while j < n:
             line = lines[j]
+            # 책 소개(description)가 여러 줄이면 빈 줄이나 더 깊은 줄이 섞인다. 여기서 멈추면 뒤쪽 형제 키를
+            # 고치지 못해 YAML 전체가 실패하므로, 이어지는 줄은 그대로 두고 계속 내려간다.
             if not line.strip():
-                break
+                j += 1
+                continue
             sibling_indent = len(line) - len(line.lstrip(' \t'))
+            if sibling_indent > seq_indent:
+                j += 1
+                continue
             if sibling_indent != seq_indent:
                 break
             if line.lstrip(' \t').startswith('-'):
@@ -205,6 +212,77 @@ def _normalize_dash_prefixed_mapping_lines(content):
         normalized_lines.append(line)
 
     return ('\n'.join(normalized_lines), changed)
+
+
+# 책 소개의 따옴표 짝이 맞지 않으면 파일 전체를 읽지 못해 표지(files)까지 잃는다.
+# 다른 방법이 모두 실패했을 때만 최상위 묶음을 따로 읽고, meta를 읽지 못하면 항목마다 읽는다.
+_TOP_BLOCK_RE = re.compile(r'^(action|files|meta|search|banner|Banner):(?:\s|$)')
+
+
+def _raw_value(text):
+    """YAML 로 못 읽는 값 하나를 사람이 읽는 글로 바꾼다"""
+    text = re.sub(r'\\\n[ \t]*\\?', '', text.strip())
+    if text[:1] in ('"', "'"):
+        quote, text = text[0], text[1:].rstrip()
+        if text.endswith(quote):
+            text = text[:-1]
+    text = text.replace('\\n', '\n').rstrip('\\')
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(ln.strip().lstrip('\\').strip() for ln in text.split('\n'))).strip()
+
+
+def _parse_blocks_separately(content, loader):
+    """(읽은 내용, 글 그대로 가져온 항목 이름들). files 를 못 읽으면 (None, [])"""
+    blocks = []
+    for line in content.splitlines():
+        m = _TOP_BLOCK_RE.match(line)
+        if m:
+            blocks.append((m.group(1), [line]))
+        elif blocks:
+            blocks[-1][1].append(line)
+    data, raw_keys = {}, []
+    for name, lines in blocks:
+        try:
+            value = yaml.load('\n'.join(lines), Loader=loader)
+            data[name] = (value or {}).get(name)
+            continue
+        except Exception:
+            if name != 'meta':
+                continue   # 표지나 검색 정보는 짐작해서 채우지 않는다
+        lines = lines[1:]
+        first = next((ln for ln in lines if ln.strip()), '')
+        indent = first[:len(first) - len(first.lstrip())]
+        key_re = re.compile('^' + indent + r'([A-Za-z][A-Za-z ]*):(?:\s|$)')
+        items = []
+        for line in lines:
+            m = key_re.match(line)
+            if m and (m.group(1)[0].isupper() or m.group(1) in KNOWN_KAVITA_KEYS):
+                items.append((m.group(1), [line]))
+            elif items:
+                items[-1][1].append(line)
+        meta = {}
+        for key, part in items:
+            try:
+                value = yaml.load('\n'.join(ln[len(indent):] if ln.startswith(indent) else ln for ln in part), Loader=loader)
+                if not isinstance(value, dict) or key not in value:
+                    raise ValueError(key)
+                meta[key] = value[key]   # 같은 항목이 두 번 있으면 제대로 읽힌 쪽을 쓴다
+                if key in raw_keys:
+                    raw_keys.remove(key)
+            except Exception:
+                if key not in meta:
+                    meta[key] = _raw_value('\n'.join(part).split(':', 1)[1]); raw_keys.append(key)
+        data[name] = meta
+    if not isinstance(data.get('files'), dict):
+        return None, []
+    if not data.get('meta'):   # meta 묶음이 없는 파일은 예전 방식(한 줄에 하나)으로 정보를 덧붙인다
+        for line in content.splitlines():
+            m = re.match(r'^\s*-?\s*([^:]{2,80}?)\s*:\s*(.*)$', line)
+            if m:
+                value = m.group(2).strip()
+                if len(value) > 1 and value[0] == value[-1] and value[0] in ('"', "'"):
+                    value = value[1:-1]
+                data.setdefault(m.group(1).strip(), value)
+    return data, raw_keys
 
 
 def parse(target_path, files=None, is_remote=False):
@@ -264,6 +342,8 @@ def parse_kavita_yaml(folder_path, files=None, is_remote=False):
     raw_content = read_file_with_timeout(actual_yaml_path, is_remote)
     if raw_content is None:
         return meta
+    # 파일 맨 앞에 잘못 들어간 글자(백틱, BOM 등) 하나 때문에 전체를 읽지 못하는 경우가 있다.
+    raw_content = raw_content.lstrip('\ufeff`\x00 \t\r\n')
 
     data = {}
     parsed_ok = False
@@ -320,31 +400,38 @@ def parse_kavita_yaml(folder_path, files=None, is_remote=False):
             data = yaml.load(content, Loader=SafeLoader) or {}
             parsed_ok = True
         except Exception as e:
-            if normalized_dash_lines:
-                print(f"[Scanner] YAML parsing error ({folder_path}): {e}. Dash-prefixed mapping lines were normalized; running Regex Fallback Parser...")
+            # 정규식으로 넘어가기 전에 묶음별로 읽어 본다. 성공하면 정규식 단계는 건너뛴다.
+            split_data, raw_keys = _parse_blocks_separately(raw_content, SafeLoader)
+            if split_data is not None:
+                data = split_data
+                parsed_ok = True
+                print(f"[Scanner] Recovered YAML by parsing blocks separately ({folder_path}), raw text used for: {raw_keys}")
             else:
-                print(f"[Scanner] YAML parsing error ({folder_path}): {e}. Running Regex Fallback Parser...")
-            meta['parser_warnings'].append({
-                'file_path': actual_yaml_path,
-                'filename': os.path.basename(actual_yaml_path),
-                'error_type': 'YamlParseError',
-                'message': f"YAML Parse failed, fallback active: {e}"
-            })
-            # 3. Regex Fallback Parser 기동
-            try:
-                fallback_started_at = time.monotonic()
-                for line in content.splitlines():
-                    match = re.match(r'^\s*-?\s*([^:]{2,80}?)\s*:\s*(.*)$', line)
-                    if match:
-                        key = match.group(1).strip()
-                        val = match.group(2).strip()
-                        if (val.startswith("'") and val.endswith("'")) or (val.startswith('"') and val.endswith('"')):
-                            val = val[1:-1]
-                        data[key] = val
-                fallback_elapsed_ms = (time.monotonic() - fallback_started_at) * 1000.0
-                print(f"[Scanner] YAML Regex Fallback completed ({folder_path}) in {fallback_elapsed_ms:.1f}ms")
-            except Exception as fallback_err:
-                print(f"[Scanner] YAML Regex Fallback also failed ({folder_path}): {fallback_err}")
+                if normalized_dash_lines:
+                    print(f"[Scanner] YAML parsing error ({folder_path}): {e}. Dash-prefixed mapping lines were normalized; running Regex Fallback Parser...")
+                else:
+                    print(f"[Scanner] YAML parsing error ({folder_path}): {e}. Running Regex Fallback Parser...")
+                meta['parser_warnings'].append({
+                    'file_path': actual_yaml_path,
+                    'filename': os.path.basename(actual_yaml_path),
+                    'error_type': 'YamlParseError',
+                    'message': f"YAML Parse failed, fallback active: {e}"
+                })
+                # 3. Regex Fallback Parser 기동
+                try:
+                    fallback_started_at = time.monotonic()
+                    for line in content.splitlines():
+                        match = re.match(r'^\s*-?\s*([^:]{2,80}?)\s*:\s*(.*)$', line)
+                        if match:
+                            key = match.group(1).strip()
+                            val = match.group(2).strip()
+                            if (val.startswith("'") and val.endswith("'")) or (val.startswith('"') and val.endswith('"')):
+                                val = val[1:-1]
+                            data[key] = val
+                    fallback_elapsed_ms = (time.monotonic() - fallback_started_at) * 1000.0
+                    print(f"[Scanner] YAML Regex Fallback completed ({folder_path}) in {fallback_elapsed_ms:.1f}ms")
+                except Exception as fallback_err:
+                    print(f"[Scanner] YAML Regex Fallback also failed ({folder_path}): {fallback_err}")
 
     try:
         def _parse_list_or_str(val):
