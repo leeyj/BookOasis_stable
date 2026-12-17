@@ -1,4 +1,9 @@
 # CHANGELOG
+## v3.3.2
+- (fix) 만화 페이지 모드에서 너비맞춤이면 마우스 휠로 페이지가 넘어가지 않던 문제: 휠로 페이지 안을 스크롤하다 맨 아래(맨 위)에서 한 번 더 굴리면 다음(이전) 페이지로 넘어감. 이전 페이지는 그 페이지 맨 아래부터 보임 | Comics in page mode with fit-to-width did not turn pages with the mouse wheel. The wheel now scrolls within the page and turns to the next (previous) page with one more roll at the bottom (top); the previous page opens at its bottom
+- (fix) 마우스 휠로 다음 권으로 넘어가지 못하던 문제: 마지막 페이지에서 휠을 한 번 굴리면 "다음 편 이어서 보기" 창이 뜨고, 창에서 아래로 굴리면 이어서 보기, 위로 굴리면 닫기(창이 뜬 뒤 새로 굴린 휠만 반영) | The mouse wheel could not move on to the next volume. At the last page one roll opens the "continue to next episode" prompt; on the prompt, rolling down continues and rolling up closes it (only a new roll after it opens counts)
+- (change) Docker 이미지의 Python을 3.10에서 3.12로 올림: 3.10 지원 종료(2026-10), 이미지 처리 라이브러리 Pillow가 메모리 버그를 고친 13.x로 올라감. 네이티브 설치는 지금처럼 3.10 이상 | Docker image Python raised from 3.10 to 3.12: 3.10 reached end of life (2026-10), and Pillow moves to 13.x with memory-bug fixes. Native installs still need 3.10 or later
+- (change) 플러그인 외부 라이브러리를 Python 버전별 폴더(`libs/py312/`)에 설치: 이미지를 올려도 옛 Python용 라이브러리를 그대로 쓰던 문제. 업데이트 후 첫 기동 때 외부 라이브러리를 쓰는 플러그인은 다시 받느라 느려질 수 있고 인터넷 연결이 필요함. 기존 `libs/`는 남겨 두어 이전 이미지로 되돌려도 동작 | Plugin packages now install into a folder per Python version (`libs/py312/`), so an image upgrade no longer reuses packages built for the old Python. After updating, plugins with external packages reinstall them on first start (slower, needs internet). The old `libs/` is kept so rolling back still works
 ## v3.3.1
 - (fix) 듣기(Phonon): "3명 → 세 명", "오후 3:40 → 오후 세 시 사십 분", "2~3명 → 두세 명"처럼 읽는 법이 분명한 숫자만 한글로 풀어 읽음 | Listen (Phonon): numbers with one clear Korean reading (people, ages, hours, clock times, "~" ranges) are now spelled out before synthesis
 ## v3.3.0

@@ -16,6 +16,11 @@ let scrollTouchEndHandler = null;
 let scrollEndCheckTimer = null;
 let scrollPreloadTriggered = false;
 let scrollNextEpisodeTriggered = false;
+// Page mode + fit-width: a page taller than the screen scrolls inside the wrapper.
+// A new page starts at the top; the wheel sets 'bottom' when it backs up into the
+// previous page so reading continues from that page's end.
+let pendingPageScrollEdge = null;
+let lastCommittedPageKey = '';
 let imageWorker = null;
 let _workerRequestId = 1;
 const _workerPending = new Map();
@@ -323,6 +328,7 @@ export function getComicTotalPages() { return comicTotalPages; }
 export function setComicTotalPages(v) { comicTotalPages = v; }
 export function setIsScrollingToTarget(v) { isScrollingToTarget = v; }
 export function getIsScrollingToTarget() { return isScrollingToTarget; }
+export function setPendingPageScrollEdge(edge) { pendingPageScrollEdge = edge === 'bottom' ? 'bottom' : null; }
 
 export function setComicFitMode(mode, { persist = true } = {}) {
   Settings.setFitMode(mode, { persist });
@@ -728,6 +734,10 @@ export function loadComicPage() {
   } else {
     const pageIndices = getComicPageIndices();
     loadTrace.log('page-mode render start', { pageIndices });
+    // Read once here: the caller clears it right after the synchronous page call.
+    const scrollEdge = pendingPageScrollEdge;
+    pendingPageScrollEdge = null;
+    const pageKey = `${state.activeBookId}:${pageIndices.join(',')}`;
 
     // 현재 페이지(들) 자체의 fetch를 기다리지 않고 다음 페이지 프리페치를 바로 같이 출발시킨다.
     // 예전엔 현재 페이지 이미지가 로드 완료된 뒤(onload)에야 preloadNextPages()가 시작돼서,
@@ -821,6 +831,11 @@ export function loadComicPage() {
             blankSlot.className = 'comic-page-blank-slot';
             pairContainer.appendChild(blankSlot);
           }
+          // Only on an actual page change: a re-render of the same page keeps its position.
+          if (pageKey !== lastCommittedPageKey || scrollEdge) {
+            wrapper.scrollTop = scrollEdge === 'bottom' ? wrapper.scrollHeight : 0;
+          }
+          lastCommittedPageKey = pageKey;
           pairContainer.style.visibility = 'visible';
           loadTrace.log('page images committed to DOM', {
             pageIndices,

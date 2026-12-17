@@ -141,16 +141,28 @@ def _scan_plugin_for_forbidden_subprocess_usage(plugin_dir, single_file=None, pr
 def _get_core_requirements():
     return {'flask', 'pillow', 'pymupdf', 'psutil', 'redis', 'requests', 'rclone'}
 
+def plugin_libs_tag():
+    """Python minor version tag for plugin libs, e.g. 'py312'."""
+    return f"py{sys.version_info[0]}{sys.version_info[1]}"
+
+
 def ensure_plugin_dependencies(plugin_dir):
     """
-    플러그인 폴더 내 requirements.txt 감지 시 libs/ 폴더로 pip install --target libs/ 수행
+    플러그인 폴더 내 requirements.txt 감지 시 libs/<pyXY>/ 폴더로 pip install --target 수행
     MD5 해시 Caching으로 변경 없을 시 fast-path (0.001초) 스킵
+
+    Installs per Python version (libs/py312/, hash file .installed_req_hash_py312).
+    plugins/ is a bind mount in Docker, so a new image used to keep packages built for
+    the old Python, and the hash (requirements.txt only) never triggered a reinstall.
+    The old flat libs/ is left in place and no longer put on sys.path, so going back
+    to an older image still finds its own packages.
     """
     req_file = os.path.join(plugin_dir, 'requirements.txt')
     if not os.path.isfile(req_file):
         return
 
-    libs_dir = os.path.join(plugin_dir, 'libs')
+    tag = plugin_libs_tag()
+    libs_dir = os.path.join(plugin_dir, 'libs', tag)
     os.makedirs(libs_dir, exist_ok=True)
 
     if libs_dir not in sys.path:
@@ -164,7 +176,7 @@ def ensure_plugin_dependencies(plugin_dir):
         return
 
     current_hash = hashlib.md5(content).hexdigest()
-    hash_file = os.path.join(plugin_dir, '.installed_req_hash')
+    hash_file = os.path.join(plugin_dir, f'.installed_req_hash_{tag}')
 
     if os.path.isfile(hash_file):
         try:

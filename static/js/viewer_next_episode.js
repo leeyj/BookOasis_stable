@@ -86,6 +86,16 @@ export function handleNextEpisode(currentBookId) {
   const currentBookIdKey = String(currentBookId ?? '');
   const isComic = state.currentViewerFormat === 'zip' || state.currentViewerFormat === 'cbz';
 
+  // A wheel roll at the last page opens the prompt right away (2 rolls: prompt, then
+  // continue). The prompt itself is the confirmation step, so arming would only add a
+  // silent third roll. The wheel handler already needs a deliberate roll at the edge.
+  if (Date.now() - (state.lastWheelPageTurnAt || 0) < 1000) {
+    state.lastWheelPageTurnAt = 0;
+    clearNextEpisodeArm();
+    executeNextEpisodeFetch(currentBookId);
+    return;
+  }
+
   // [수정] 만약 아예 다른 책이거나 arming 정보가 없는데 serial이 비정상적으로 같거나 큰 경우 방어
   if (nextEpisodeArmBookId !== currentBookIdKey) {
     console.log(`[Viewer-Next] Arming next episode for book: ${currentBookIdKey}. Resetting arm state. Current serial: ${userInteractionSerial}`);
@@ -300,5 +310,43 @@ function showNextEpisodeModal(nextBook) {
     nextEpisodeModalOpen = false;
     nextEpisodeBusy = false;
     clearNextEpisodeArm();
+  };
+
+  bindModalWheel(modal, confirmBtn, cancelBtn);
+}
+
+// Wheel on the "continue to next episode" modal: down = continue, up = close (keys already
+// work here; the modal covers the page-turn hotspot, so the wheel did nothing).
+// The modal usually opens in the middle of a wheel stream (the roll that hit the last page),
+// so only a fresh gesture that starts after it opened counts; leftover momentum is ignored.
+const MODAL_WHEEL_GESTURE_GAP_MS = 150;
+const MODAL_WHEEL_DELTA = 50;
+
+function bindModalWheel(modal, confirmBtn, cancelBtn) {
+  let lastWheelAt = Date.now(); // a stream already running when the modal opened stays ignored
+  let armed = false;
+  let gestureDelta = 0;
+
+  modal.onwheel = (e) => {
+    e.preventDefault();
+    const now = Date.now();
+    const isNewGesture = now - lastWheelAt > MODAL_WHEEL_GESTURE_GAP_MS;
+    lastWheelAt = now;
+    if (isNewGesture) {
+      armed = true;
+      gestureDelta = 0;
+    }
+    if (!armed || !e.deltaY) return;
+
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    gestureDelta += delta;
+    if (Math.abs(gestureDelta) < MODAL_WHEEL_DELTA) return;
+
+    armed = false;
+    if (gestureDelta > 0) {
+      confirmBtn?.click();
+    } else {
+      cancelBtn?.click();
+    }
   };
 }

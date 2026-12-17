@@ -12,10 +12,74 @@ let _deps = {
   prevPage: null,
   toggleComicOverlay: null,
   shiftSpreadByOne: null,
+  setPendingPageScrollEdge: null,
 };
 
 let keyboardListenerInitialized = false;
 let wheelLock = false;
+
+// Comic page mode + fit-width: the wheel scrolls inside a page taller than the screen and
+// turns the page only at the edge. Fit-width was the webtoon mode at first (2026-06, before
+// comic scroll mode existed), so the wheel only scrolled; once scroll mode took the webtoon
+// role, fit-width page mode was left with no way to turn pages by wheel.
+// A turn needs a fresh wheel gesture that starts at the edge, so scroll momentum that runs
+// into the edge (touchpad inertia, a fast spin) does not flip the page by itself.
+const WHEEL_GESTURE_GAP_MS = 150;
+const EDGE_TURN_DELTA = 50; // about half a mouse notch; touchpads accumulate up to it
+const EDGE_EPSILON_PX = 2;
+let lastWheelAt = 0;
+let edgeGestureDir = 0;
+let edgeGestureDelta = 0;
+
+function handleFitWidthPageWheel(e, wrapper) {
+  e.preventDefault();
+  const now = Date.now();
+  const isNewGesture = now - lastWheelAt > WHEEL_GESTURE_GAP_MS;
+  lastWheelAt = now;
+  // deltaMode 1 = lines, 2 = pages (some Firefox setups); convert to pixels.
+  const deltaY = e.deltaMode === 1 ? e.deltaY * 16
+    : e.deltaMode === 2 ? e.deltaY * wrapper.clientHeight
+    : e.deltaY;
+  if (wheelLock || !deltaY) return;
+
+  const dir = deltaY > 0 ? 1 : -1;
+  const maxScrollTop = wrapper.scrollHeight - wrapper.clientHeight;
+  const atEdge = dir > 0
+    ? wrapper.scrollTop >= maxScrollTop - EDGE_EPSILON_PX
+    : wrapper.scrollTop <= EDGE_EPSILON_PX;
+
+  if (isNewGesture) {
+    edgeGestureDir = atEdge ? dir : 0;
+    edgeGestureDelta = 0;
+  }
+
+  if (!atEdge) {
+    edgeGestureDir = 0;
+    wrapper.scrollBy({ top: deltaY, behavior: 'auto' });
+    return;
+  }
+  if (edgeGestureDir !== dir) return;
+
+  edgeGestureDelta += Math.abs(deltaY);
+  if (edgeGestureDelta < EDGE_TURN_DELTA) return;
+
+  edgeGestureDir = 0;
+  edgeGestureDelta = 0;
+  wheelLock = true;
+  if (dir > 0) {
+    state.lastWheelPageTurnAt = Date.now();
+    callDep('nextPage');
+  } else {
+    // Land at the bottom of the previous page; clear it right away so a no-op
+    // (already on the first page) cannot leak into a later page turn.
+    callDep('setPendingPageScrollEdge', 'bottom');
+    callDep('prevPage');
+    callDep('setPendingPageScrollEdge', null);
+  }
+  setTimeout(() => {
+    wheelLock = false;
+  }, 600);
+}
 let viewerClickToggleInited = false;
 
 export function configureInputController(deps = {}) {
@@ -325,10 +389,16 @@ export function initWheelListener() {
       const isTxt = document.getElementById('txt-viewer-container').style.display !== 'none';
       const isPdf = document.getElementById('pdf-viewer-container').style.display !== 'none';
 
+      // 0. Comic page mode + fit-width: scroll inside the page, turn at its edge.
+      if (isComicWidth && !isComicScroll) {
+        handleFitWidthPageWheel(e, comicImageWrapper);
+        return;
+      }
+
       // 1. Scroll-capable mode delegates wheel to native container scrolling.
-      if (isComicScroll || isComicWidth || (isTxt && scrollMode === 'scroll')) {
+      if (isComicScroll || (isTxt && scrollMode === 'scroll')) {
         let targetScrollEl = null;
-        if (isComicScroll || isComicWidth) {
+        if (isComicScroll) {
           targetScrollEl = comicImageWrapper;
         } else if (isTxt) {
           targetScrollEl = document.getElementById('txt-scroll-wrapper');
@@ -351,6 +421,7 @@ export function initWheelListener() {
 
         if (e.deltaY > 30) {
           wheelLock = true;
+          state.lastWheelPageTurnAt = Date.now();
           callDep('nextPage');
           setTimeout(() => {
             wheelLock = false;

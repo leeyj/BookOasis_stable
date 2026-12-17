@@ -68,7 +68,7 @@ def _static_js_tree_signature(js_root):
 _LONG_CACHE_EXTS = ('.woff', '.woff2', '.ttf', '.eot', '.png', '.jpg', '.jpeg', '.svg', '.ico')
 
 
-# pdf.js 6.x(.mjs 모듈·.wasm 디코더): 시스템 MIME 표가 없는 이미지(python:3.10-slim)에서도 모듈로 받아지게
+# pdf.js 6.x(.mjs 모듈·.wasm 디코더): 시스템 MIME 표가 없는 이미지(python:*-slim)에서도 모듈로 받아지게
 import mimetypes as _mimetypes
 _mimetypes.add_type('text/javascript', '.mjs')
 _mimetypes.add_type('application/wasm', '.wasm')

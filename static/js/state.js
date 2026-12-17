@@ -1,5 +1,8 @@
 // state.js – 공유 상태 정의
 export const state = {
+  // Time of the last wheel-driven page turn (input_controller). At the last page a wheel roll
+  // opens the next-episode prompt directly instead of arming first (viewer_next_episode).
+  lastWheelPageTurnAt: 0,
   // 라이브러리/타입
   currentLibraryType: 'general',
   epaperWebDevice: '', // 내 설정 "웹 받기 기기"(모델 id). 있으면 책 메뉴에 "기기용 받기"

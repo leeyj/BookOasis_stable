@@ -17,6 +17,7 @@ export function toggleComicOverlay(...args) { return Nav.toggleComicOverlay.appl
 export function markAsCompleted(...args) { return Nav.markAsCompleted.apply(null, args); }
 export function applyComicFitMode(...args) { return Renderer.applyComicFitMode.apply(null, args); }
 export function loadComicPage(...args) { return Renderer.loadComicPage.apply(null, args); }
+export function setPendingPageScrollEdge(...args) { return Renderer.setPendingPageScrollEdge.apply(null, args); }
 export function comicJumpToFirstPage(...args) { return Nav.comicJumpToFirstPage.apply(null, args); }
 export function comicJumpToLastPage(...args) { return Nav.comicJumpToLastPage.apply(null, args); }
 export function getComicReadingDirection(...args) { return Settings.getComicReadingDirection.apply(null, args); }
