@@ -197,20 +197,25 @@ export async function loadVideoLibraryView() {
 }
 
 // tab_media_library.js의 selectCategory()가 data-library-type="video"일 때 위임하는 진입점
-export async function loadVideoCourseGrid(libraryId) {
+// 반환: 목록을 실제로 다시 그렸으면 true (스캔 후 갱신 표시에 사용)
+export async function loadVideoCourseGrid(libraryId, { keepCurrentGrid = false } = {}) {
   const container = document.getElementById('books-list-container');
-  if (!container) return;
-  container.innerHTML = `<div class="loading-spinner">${i18n.t('book_list.video_loading')}</div>`;
+  if (!container) return false;
+  if (!keepCurrentGrid) container.innerHTML = `<div class="loading-spinner">${i18n.t('book_list.video_loading')}</div>`;
 
   try {
     const res = await fetch(`/api/media/videos?library_id=${libraryId}&_=${Date.now()}`, { cache: 'no-store' });
     const data = await res.json();
+    // 응답을 기다리는 사이 다른 카테고리로 옮겼으면 그 화면을 덮어쓰지 않는다
+    if (state.currentLibraryType !== 'video' || String(state.currentLibraryId) !== String(libraryId)) return false;
     if (!data.success) {
       container.innerHTML = `<div class="loading-spinner">${i18n.t('book_list.video_load_failed', { error: escapeHtml(data.error || '') })}</div>`;
-      return;
+      return false;
     }
 
     lastLoadedVideos = data.videos || [];
+    // 서버는 제목 오름차순으로만 준다 - 다른 정렬을 골라 뒀으면 다시 불러올 때도 유지한다
+    if ((state.currentSortDirection || 'asc') !== 'asc') lastLoadedVideos = sortVideosByState(lastLoadedVideos);
     lastLoadedLibraryId = libraryId;
 
     // 사이드바 라이브러리 전환은 selectCategory()가 검색어를 초기화한다.
@@ -226,9 +231,12 @@ export async function loadVideoCourseGrid(libraryId) {
       libraryId,
       query ? i18n.t('filter.no_results') : i18n.t('book_list.video_empty_hint')
     );
+    return true;
   } catch (e) {
+    if (state.currentLibraryType !== 'video' || String(state.currentLibraryId) !== String(libraryId)) return false;
     container.innerHTML = `<div class="loading-spinner">${i18n.t('book_list.video_server_error')}</div>`;
     console.error('[VideoLibrary] course list load failed:', e);
+    return false;
   }
 }
 
@@ -239,8 +247,24 @@ export async function loadVideoCourseGrid(libraryId) {
 // videos 테이블에는 생성일시 컬럼이 없어(list_videos_by_library 참고), 날짜순 정렬은 auto-increment id를
 // 대리 지표로 사용한다 (id가 클수록 최근 스캔된 항목).
 export function sortVideoCourses() {
+  lastLoadedVideos = sortVideosByState(lastLoadedVideos);
+
+  const query = (document.getElementById('library-search')?.value || '').toLowerCase().trim();
+  const visibleVideos = query
+    ? lastLoadedVideos.filter(v => (v.title || '').toLowerCase().includes(query))
+    : lastLoadedVideos;
+
+  updateVideoTotalCount(visibleVideos);
+  renderVideoCourseCards(
+    visibleVideos,
+    lastLoadedLibraryId,
+    query ? i18n.t('filter.no_results') : i18n.t('book_list.video_empty')
+  );
+}
+
+function sortVideosByState(videos) {
   const sortDir = state.currentSortDirection || 'asc';
-  const sorted = [...lastLoadedVideos];
+  const sorted = [...videos];
 
   const folderName = (v) => String(v.folder_path || v.title || '').split(/[\\/]/).filter(Boolean).pop() || '';
   const episodeCount = (v) => Number(v.total_episodes || 0);
@@ -261,19 +285,7 @@ export function sortVideoCourses() {
     sorted.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ko'));
   }
 
-  lastLoadedVideos = sorted;
-
-  const query = (document.getElementById('library-search')?.value || '').toLowerCase().trim();
-  const visibleVideos = query
-    ? lastLoadedVideos.filter(v => (v.title || '').toLowerCase().includes(query))
-    : lastLoadedVideos;
-
-  updateVideoTotalCount(visibleVideos);
-  renderVideoCourseCards(
-    visibleVideos,
-    lastLoadedLibraryId,
-    query ? i18n.t('filter.no_results') : i18n.t('book_list.video_empty')
-  );
+  return sorted;
 }
 window.sortVideoCourses = sortVideoCourses;
 

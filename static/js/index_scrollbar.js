@@ -1,6 +1,7 @@
 import { state } from './state.js';
 import { loadBooksList, normalizeMetadataToken } from './book_list.js';
 import * as api from './api.js';
+import { isVideoCourseGrid, effectiveGroupMode, findTitleIndexByInitial } from './video_grid_mode.js';
 
 // 초성/알파벳 분류 로직은 서버(services/series_service.py의 _get_initial)에서 동일하게 수행하여
 // 목표 페이지/오프셋을 계산해주므로, 클라이언트에서는 별도로 분류할 필요가 없습니다.
@@ -96,6 +97,14 @@ async function handleIndexClick(char) {
     return;
   }
 
+  // 영상 강좌 개별 카테고리는 강좌가 이미 전부 화면에 있다 - 서버에 묻지 않고 그 카드로 스크롤만 한다
+  if (isVideoCourseGrid(state.currentLibraryType, state.currentLibraryId)) {
+    const titles = [...document.querySelectorAll('#books-list-container .book-card')].map((card) => card.dataset.videoTitle || '');
+    const index = findTitleIndexByInitial(titles, char);
+    if (index !== -1) scrollToCardOffset(index);
+    return;
+  }
+
   if (isJumping) return;
   isJumping = true;
   if (scrollbarEl) scrollbarEl.classList.add('is-loading');
@@ -111,6 +120,9 @@ async function handleIndexClick(char) {
       tags: (state.filterTags || []).map(normalizeMetadataToken).filter(Boolean),
       char,
       limit,
+      // 화면과 같은 목록(작가별/작가 드릴다운)에서 위치를 찾게 한다 - 빠지면 시리즈 기준 페이지가 와서 빈 화면이 된다
+      groupBy: effectiveGroupMode(state.currentLibraryType, state.groupMode) === 'author' ? 'author' : '',
+      authorKey: state.authorKeyFilter || '',
       readFilter: state.currentLibraryType === 'video' ? '' : (state.readFilter || ''),
     });
 

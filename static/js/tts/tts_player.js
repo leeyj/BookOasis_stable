@@ -746,7 +746,7 @@ function clearClips() {
 
 async function generatorLoop(token) {
   while (S.active && token === S.token) {
-    if (S.genNext >= S.pieces.length) return;
+    if (S.genNext >= S.pieces.length) { if (atBookEnd()) prepareEndClip(); return; }
     if (!planner.shouldGenerate()) { await new Promise((r) => { wake = r; }); continue; }
     await S.serverReady;
     if (token !== S.token) return;
@@ -941,6 +941,7 @@ function togglePlay() {
 }
 
 player.addEventListener('ended', () => {
+  if (player.dataset.prime === 'end') { player.dataset.prime = '0'; return; } // 책 끝 안내 음성
   if (player.dataset.prime === '1') { player.dataset.prime = '0'; if (!S.waiting) playCurrent(); return; }
   releaseClip(S.cur);
   wakeGenerator();
@@ -956,10 +957,65 @@ function onFinished() {
     changeChapter(book.chapter + 1, true);
   } else {
     // 책 끝: 뒤에 읽을 글자 없는 항목(판권·뒤표지)만 남아 마지막 챕터까지 못 가도 완독으로 기록한다
-    if (S.listened && (book.format !== 'epub' || book.chapter + 1 >= book.chapters.length)) reportBookEnd();
+    const bookEnd = atBookEnd();
+    if (S.listened && bookEnd) reportBookEnd();
     S.active = false; log('Reached the end'); toast(t('finished'));
     renderPlayBtn(); renderStatus();
+    if (bookEnd) playEndClip();
   }
+}
+
+// ---- 책 끝 안내 음성 ----
+// 화면이 꺼진 채 듣다가 책이 끝나면 토스트를 볼 수 없어 소리로 알린다.
+// 엔진이 한국어 전용이라 화면 언어와 관계없이 한국어 문장이다.
+const BOOK_END_TEXT = '책을 끝까지 읽었습니다.';
+let endClip = null; // { key, promise → { url, audioSec } | null }
+
+function atBookEnd() {
+  return book.format !== 'epub' || book.chapter + 1 >= book.chapters.length;
+}
+
+function endClipKey() {
+  // Phonon 속도는 재생 속도(applyRate)라 키에 넣지 않는다
+  return isPhonon() ? `phonon|${settings.voice}` : `st|${settings.voice}|${settings.steps}|${settings.speed}`;
+}
+
+// 마지막 조각까지 만든 뒤(재생 중) 미리 만들어 두어, 책이 끝나면 바로 튼다.
+// 모델이 없으면(서버에서 미리 만든 조각만 들은 경우) 안내 음성 때문에 모델을 받지는 않는다.
+function prepareEndClip() {
+  if (!S.tts) return null;
+  const key = endClipKey();
+  if (endClip?.key === key) return endClip.promise;
+  if (endClip) endClip.promise.then((c) => { if (c) URL.revokeObjectURL(c.url); });
+  const promise = synthEndClip().catch((e) => { log(`End-of-book voice failed: ${e.message}`); return null; });
+  endClip = { key, promise };
+  return promise;
+}
+
+async function synthEndClip() {
+  if (isPhonon()) {
+    const pcm = await S.tts.synth(phononText(BOOK_END_TEXT), { voice: settings.voice });
+    const sr = S.tts.sampleRate;
+    return { url: URL.createObjectURL(phononLib.encodeWav(pcm, sr)), audioSec: pcm.length / sr };
+  }
+  const style = await ensureStyle();
+  const { steps, speed } = settings;
+  const result = await inferExclusive(() => S.tts._infer([BOOK_END_TEXT], ['ko'], style, steps, speed));
+  const sr = S.tts.sampleRate;
+  return { url: URL.createObjectURL(new Blob([writeWavFile(result.wav, sr)], { type: 'audio/wav' })), audioSec: result.wav.length / sr };
+}
+
+async function playEndClip() {
+  const token = S.token;
+  const pending = prepareEndClip();
+  if (!pending) return;
+  const clip = await Promise.race([pending, new Promise((r) => { setTimeout(() => r(null), 15000); })]);
+  // 기다리는 사이 사용자가 다시 재생했거나 위치를 옮겼으면 틀지 않는다
+  if (!clip || token !== S.token || S.active) return;
+  player.dataset.prime = 'end';
+  player.src = clip.url;
+  applyRate();
+  player.play().catch((e) => { player.dataset.prime = '0'; log(`End-of-book voice playback failed: ${e.name} ${e.message}`); });
 }
 
 function reportBookEnd() {

@@ -53,13 +53,15 @@ export async function fetchSearchOverlay({type, libraryId, query}) {
   return res.json();
 }
 
-export async function fetchJumpPosition({type, libraryId, search, sort, genres = [], tags = [], char, limit, readFilter = ''}) {
+export async function fetchJumpPosition({type, libraryId, search, sort, genres = [], tags = [], char, limit, groupBy, authorKey, readFilter = ''}) {
   const searchQuery = search ? `&search=${encodeURIComponent(search)}` : '';
   const sortQuery = sort ? `&sort=${sort}` : '';
   const genresQuery = genres.length > 0 ? `&genres=${encodeURIComponent(genres.join(','))}` : '';
   const tagsQuery = tags.length > 0 ? `&tags=${encodeURIComponent(tags.join(','))}` : '';
   const modeQuery = filterModeQuery(genres, tags);
-  const url = `/api/media/list/jump?type=${type}&library_id=${libraryId}&limit=${limit}${searchQuery}${sortQuery}${genresQuery}${tagsQuery}${modeQuery}${readFilterQuery(readFilter)}&char=${encodeURIComponent(char)}&_=${Date.now()}`;
+  const groupByQuery = groupBy ? `&group_by=${encodeURIComponent(groupBy)}` : '';
+  const authorKeyQuery = authorKey ? `&author_key=${encodeURIComponent(authorKey)}` : '';
+  const url = `/api/media/list/jump?type=${type}&library_id=${libraryId}&limit=${limit}${searchQuery}${sortQuery}${genresQuery}${tagsQuery}${modeQuery}${groupByQuery}${authorKeyQuery}${readFilterQuery(readFilter)}&char=${encodeURIComponent(char)}&_=${Date.now()}`;
   const res = await safeFetch(url, {cache: 'no-store'});
   return res.json();
 }

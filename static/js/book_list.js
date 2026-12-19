@@ -10,6 +10,7 @@ import { BookListRefreshState, getLoadedPageRange } from './book_list_refresh_st
 import { resolveSearchNavigation } from './search_navigation.js';
 import { lazyModule } from './utils/lazy_module.js';
 import { syncTableModeUi } from './table_view/mode.js';
+import { isVideoCourseGrid, effectiveGroupMode } from './video_grid_mode.js';
 
 const loadTableView = lazyModule(() => import('./table_view/index.js'));
 
@@ -178,6 +179,23 @@ export async function loadBooksList(isAppend = false, startPage = null, options 
     return;
   }
 
+  // 영상 강좌 개별 카테고리: 스캔 후 갱신처럼 여기로 들어와도 공용 카드로 바꾸지 않고 전용 그리드를 다시 부른다.
+  // 전용 그리드는 한 번에 전부 불러오므로 무한 스크롤 요청(isAppend)은 받지 않는다.
+  if (isVideoCourseGrid(state.currentLibraryType, state.currentLibraryId)) {
+    state.hasMore = false;
+    state.hasPrevious = false;
+    ['infinite-scroll-spinner', 'infinite-scroll-spinner-top'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+    if (isAppend || typeof window.loadVideoCourseGrid !== 'function') return;
+    const videoListKey = getBookListKey();
+    const videoRefreshVersion = bookListRefreshState.beginRequest(videoListKey);
+    const loaded = await window.loadVideoCourseGrid(Number(state.currentLibraryId), options);
+    if (loaded) bookListRefreshState.markLoaded(videoListKey, videoRefreshVersion);
+    return;
+  }
+
   if (state.isLoading) {
     console.warn('[Book-List] loadBooksList skipped: already loading');
     return;
@@ -234,7 +252,7 @@ export async function loadBooksList(isAppend = false, startPage = null, options 
       sort: state.currentSortDirection || 'asc',
       genres: requestFilters.genres,
       tags: requestFilters.tags,
-      groupBy: state.groupMode === 'author' ? 'author' : '',
+      groupBy: effectiveGroupMode(state.currentLibraryType, state.groupMode) === 'author' ? 'author' : '',
       authorKey: state.authorKeyFilter || '',
       readFilter: requestFilters.readFilter,
     });
@@ -332,7 +350,7 @@ export async function loadPreviousBooksPage() {
       sort: state.currentSortDirection || 'asc',
       genres: (state.filterGenres || []).map(normalizeMetadataToken).filter(Boolean),
       tags: (state.filterTags || []).map(normalizeMetadataToken).filter(Boolean),
-      groupBy: state.groupMode === 'author' ? 'author' : '',
+      groupBy: effectiveGroupMode(state.currentLibraryType, state.groupMode) === 'author' ? 'author' : '',
       authorKey: state.authorKeyFilter || '',
       readFilter: getActiveReadFilter(),
     });
@@ -430,7 +448,7 @@ export function filterBooks() {
   // loadVideoCourseGrid가 아니라 이 공용 파이프라인(loadBooksList)으로 그리드를 채우므로,
   // 여기서도 똑같이 일반 파이프라인을 타야 한다 - 안 그러면 filterVideoCourses가 채워진 적
   // 없는 lastLoadedVideos(빈 배열)를 대상으로 필터링해서 검색 결과가 항상 0건으로 나온다.
-  if (state.currentLibraryType === 'video' && !['all', 'history', 'favorite'].includes(state.currentLibraryId)) {
+  if (isVideoCourseGrid(state.currentLibraryType, state.currentLibraryId)) {
     if (typeof window.filterVideoCourses === 'function') window.filterVideoCourses();
     return;
   }
@@ -528,7 +546,7 @@ export function setLibrarySort(newSort) {
   // 여기서 무조건 loadBooksList()를 타면 일반 도서용 공용 카드 렌더러(createBookCard)로
   // 전환되어 재생시간/분석전 배지가 오디오북 스타일(헤드폰 아이콘) 배지로 바뀌어 버린다.
   // filterBooks()와 동일하게, 특정 영상 라이브러리를 보는 중이면 영상 전용 정렬 경로로 위임한다.
-  if (state.currentLibraryType === 'video' && !['all', 'history', 'favorite'].includes(state.currentLibraryId)) {
+  if (isVideoCourseGrid(state.currentLibraryType, state.currentLibraryId)) {
     if (typeof window.sortVideoCourses === 'function') window.sortVideoCourses();
     return;
   }

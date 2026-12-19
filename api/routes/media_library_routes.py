@@ -178,6 +178,8 @@ def get_media_list_jump_position():
             user_id=user_id,
             role=role,
             read_filter=request.args.get('read_filter', '').strip().lower(),
+            group_by=request.args.get('group_by', '').strip(),
+            author_key=request.args.get('author_key', '').strip(),
         )
         return jsonify({'success': True, **result})
     except Exception as e:

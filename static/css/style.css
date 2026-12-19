@@ -193,6 +193,10 @@
 
 /* 영상 강좌 세션은 도서 장르 기반 AI 추천(스마트추천)과 메타데이터 플러그인 탭은
    개념이 맞지 않아 계속 숨긴다. 전체보기/이어보기/즐겨찾기/컬렉션은 5단계에서 활성화됨. */
+/* 영상에는 작가 정보도 표 보기도 없어 기본|작가별|표 전환이 의미가 없다 (모바일 복귀 시 인라인 display:flex보다 우선) */
+html[data-library-type="video"] #group-mode-toggle-group {
+    display: none !important;
+}
 html[data-library-type="video"] #sidebar-categories [data-id="smart_rec"],
 html[data-library-type="video"] #sidebar-categories [data-id="plugins"] {
     display: none !important;

@@ -335,6 +335,28 @@ _local_epoch_seen = {}
 _local_epoch_checked_at = {}
 
 
+def _list_query_cache_key(db_type, library_id, search_query, sort, genres, tags, filter_mode, user_id, role,
+                          group_by, author_key, include_has_metadata, read_filter, read_digest):
+    """목록(get_books_list)과 초성 이동(find_jump_position)이 함께 쓰는 캐시 키.
+    둘이 키를 따로 만들다 어긋나, 이동이 계산한 페이지와 실제 목록이 서로 다른 목록 기준이 됐다(3.3.3에서 수정)."""
+    return (
+        db_type, library_id, str(search_query or ''), str(sort or 'asc'), tuple(genres), tuple(tags), filter_mode,
+        int(user_id) if user_id else 0, str(role or ''), group_by, author_key, bool(include_has_metadata),
+        read_filter, read_digest,
+    )
+
+
+def _build_full_scan_entries(db_type, rows, search_query, group_by, author_key):
+    """전체스캔 행을 화면 카드 목록으로 묶는다 (작가 드릴다운 / 작가별 / 시리즈)."""
+    if author_key:
+        from repositories.series_search_query import normalize_author_key
+        rows = [r for r in rows if normalize_author_key(r['author']) == author_key]
+        return _build_series_entries(db_type, rows, search_query)
+    if group_by == 'author':
+        return _build_author_entries(db_type, rows)
+    return _build_series_entries(db_type, rows, search_query)
+
+
 def _books_cache_epoch_settings_key(db_type):
     return f'BOOKS_CACHE_EPOCH_{db_type}'
 
@@ -476,21 +498,9 @@ class SeriesService:
         requires_full_scan = bool(search_query) or bool(group_by) or bool(author_key)
 
         now = time.time()
-        cache_key = (
-            db_type,
-            library_id,
-            str(search_query or ''),
-            str(sort or 'asc'),
-            tuple(normalized_genres),
-            tuple(normalized_tags),
-            filter_mode,
-            int(user_id) if user_id else 0,
-            str(role or ''),
-            group_by,
-            author_key,
-            bool(include_has_metadata),
-            read_filter,
-            read_digest,
+        cache_key = _list_query_cache_key(
+            db_type, library_id, search_query, sort, normalized_genres, normalized_tags, filter_mode, user_id, role,
+            group_by, author_key, include_has_metadata, read_filter, read_digest,
         )
 
         if not requires_full_scan:
@@ -537,14 +547,7 @@ class SeriesService:
             )
             t2 = time.perf_counter()
 
-            if author_key:
-                from repositories.series_search_query import normalize_author_key
-                rows = [r for r in rows if normalize_author_key(r['author']) == author_key]
-                entries = _build_series_entries(db_type, rows, search_query)
-            elif group_by == 'author':
-                entries = _build_author_entries(db_type, rows)
-            else:
-                entries = _build_series_entries(db_type, rows, search_query)
+            entries = _build_full_scan_entries(db_type, rows, search_query, group_by, author_key)
             t3 = time.perf_counter()
 
             _sort_entries(entries, sort=sort)
@@ -672,12 +675,13 @@ class SeriesService:
     @staticmethod
     def find_jump_position(db_type, library_id, search_query, sort, target_char, limit,
                             genre_filters=None, tag_filters=None, user_id=None, role=None, filter_mode='and',
-                            read_filter=''):
+                            read_filter='', group_by=None, author_key=None):
         """
         가나다(초성) 바로가기: 전체 목록을 동일한 정렬 기준으로 구성한 뒤 target_char로
         시작하는 첫 항목의 절대 인덱스를 찾아 페이지/오프셋으로 환산합니다.
         get_books_list()의 전체스캔(full-scan) 경로와 동일한 fetch+build+sort 로직 및
         캐시(_LIST_QUERY_CACHE)를 재사용하여, 반복 점프 시 재계산 비용을 없앱니다.
+        작가별 보기(group_by/author_key)는 화면과 같은 작가 목록에서 위치를 찾아야 한다.
         """
         import time
         _sync_local_books_cache_with_shared_epoch(db_type)
@@ -689,22 +693,15 @@ class SeriesService:
         sort_key = (sort or 'asc').lower()
         if sort_key not in ('asc', 'desc'):
             sort_key = 'asc'
+        group_by = (group_by or '').strip().lower()
+        author_key = (author_key or '').strip()
         read_filter = normalize_read_filter(read_filter)
         read_keys, read_digest = SeriesService._resolve_read_keys(db_type, user_id, read_filter)
 
         now = time.time()
-        cache_key = (
-            db_type,
-            library_id,
-            str(search_query or ''),
-            sort_key,
-            tuple(normalized_genres),
-            tuple(normalized_tags),
-            filter_mode,
-            int(user_id) if user_id else 0,
-            str(role or ''),
-            read_filter,
-            read_digest,
+        cache_key = _list_query_cache_key(
+            db_type, library_id, search_query, sort_key, normalized_genres, normalized_tags, filter_mode, user_id, role,
+            group_by, author_key, False, read_filter, read_digest,
         )
         cached = _LIST_QUERY_CACHE.get(cache_key)
         if cached and (now - cached[0] < _LIST_QUERY_CACHE_TTL):
@@ -714,7 +711,7 @@ class SeriesService:
             rows = SeriesRepository.fetch_books_for_grouping(
                 db_type,
                 library_id,
-                search_query=search_query or '',
+                search_query=('' if author_key else (search_query or '')),
                 favorite_only=favorite_only,
                 genre_filters=normalized_genres,
                 tag_filters=normalized_tags,
@@ -727,7 +724,7 @@ class SeriesService:
                 read_keys=read_keys,
             )
             t_build = time.perf_counter()
-            entries = _build_series_entries(db_type, rows)
+            entries = _build_full_scan_entries(db_type, rows, search_query, group_by, author_key)
             t_sort = time.perf_counter()
             _sort_entries(entries, sort=sort_key)
             t_done = time.perf_counter()

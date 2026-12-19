@@ -57,6 +57,7 @@ function switchToTableView() {
 
 export function switchGroupMode(mode) {
   if (mode === 'table') return switchToTableView();
+  if (state.currentLibraryType === 'video') return; // 영상에는 작가 정보가 없다 (버튼도 CSS로 숨김)
 
   const safeMode = mode === 'author' ? 'author' : 'default';
   const leavingTable = state.listViewMode === 'table';
