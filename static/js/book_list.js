@@ -155,6 +155,30 @@ export function getActiveReadFilter() {
   return state.currentLibraryType === 'video' ? '' : (state.readFilter || '');
 }
 
+// 목록을 받는 중(책이 많으면 1~3초)에 들어온 검색어나 카테고리 이동을 버리면 화면과 결과가 어긋난다.
+// 받는 중인 목록과 조건이 다르면 로딩이 끝날 때까지 기다렸다가 그때의 조건으로 다시 부른다.
+let activeListRequest = null;
+let listRetryTimer = null;
+let listRetryCount = 0;
+
+function listRequestSignature() {
+  return JSON.stringify([
+    getBookListKey(), state.searchQuery || '', state.filterGenres || [], state.filterTags || [],
+    state.currentSortDirection || '', state.groupMode || '', state.authorKeyFilter || '', getActiveReadFilter(),
+  ]);
+}
+
+function retryBooksListLater() {
+  clearTimeout(listRetryTimer);
+  if (activeListRequest === listRequestSignature()) return; // 같은 조건을 이미 받는 중이다
+  if (++listRetryCount > 400) { // 약 60초
+    listRetryCount = 0;
+    console.warn('[Book-List] loadBooksList gave up: still loading');
+    return;
+  }
+  listRetryTimer = setTimeout(() => loadBooksList(false), 150);
+}
+
 // 1. 도서 시리즈 목록 로드
 export async function loadBooksList(isAppend = false, startPage = null, options = {}) {
   const currentId = state.currentLibraryId || '';
@@ -198,6 +222,7 @@ export async function loadBooksList(isAppend = false, startPage = null, options 
 
   if (state.isLoading) {
     console.warn('[Book-List] loadBooksList skipped: already loading');
+    if (!isAppend) retryBooksListLater();
     return;
   }
 
@@ -215,6 +240,11 @@ export async function loadBooksList(isAppend = false, startPage = null, options 
   container.classList.toggle('author-drilldown-active', !!state.authorKeyFilter);
 
   state.isLoading = true;
+  activeListRequest = listRequestSignature();
+  if (!isAppend) {
+    clearTimeout(listRetryTimer);
+    listRetryCount = 0;
+  }
   console.log(`[Book-List] loadBooksList 시작 - type=${state.currentLibraryType}, libraryId=${state.currentLibraryId}, isAppend=${isAppend}`);
   
   try {
@@ -314,6 +344,7 @@ export async function loadBooksList(isAppend = false, startPage = null, options 
   }
   } finally {
     state.isLoading = false;
+    activeListRequest = null;
     flushQueuedBookListRefresh();
   }
 
