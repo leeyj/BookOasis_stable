@@ -145,6 +145,9 @@ def summarize(hours=24, library_id=None, logs_dir=LOGS_DIR, include_live=True):
     for r in downloads:
         by_kind.setdefault(r.get('kind', '?'), []).append(r)
     prefetch = by_event.get('view.prefetch', [])
+    cover_fetches = by_event.get('cover_scan.fetch', [])
+    cover_failures = by_event.get('cover_scan.fetch_failed', [])
+    cover_batches = by_event.get('cover_scan.batch', [])
 
     result = {
         'window_hours': hours or 'all',
@@ -170,6 +173,16 @@ def summarize(hours=24, library_id=None, logs_dir=LOGS_DIR, include_live=True):
             'lock_wait_timeouts': len(by_event.get('view.lock_wait_timeout', [])),
             'covers_made_on_open': len(by_event.get('view.cover_on_open', [])),
             'cover_on_open_failed': len(by_event.get('view.cover_on_open_failed', [])),
+        },
+        # 즉시 스캔(한 권/선택 도서)이 표지를 만들려고 받은 파일
+        'cover_scan': {
+            'downloads': sum(1 for r in cover_fetches if r.get('via') != 'view_cache'),
+            'failed': len(cover_failures),
+            'blocked': sum(1 for r in cover_failures if r.get('blocked') == 'True'),
+            'seconds': _dist([_num(r, 'took') for r in cover_fetches if r.get('via') != 'view_cache']),
+            'mb': _dist([_num(r, 'mb') for r in cover_fetches if r.get('via') != 'view_cache']),
+            'recent_failures': [_short(r, 'lib', 'book', 'via', 'reason', 'took', 'err') for r in cover_failures][-5:],
+            'recent_batches': [_short(r, 'books', 'ok', 'failed', 'not_tried', 'took') for r in cover_batches][-5:],
         },
         'cache': {
             'evictions': len(by_event.get('cache.evict', [])),

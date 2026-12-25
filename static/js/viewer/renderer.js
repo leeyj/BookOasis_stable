@@ -268,13 +268,18 @@ function fetchImageWithWorker(url) {
 }
 
 let isInitializingProgress = false;
+// 책을 열거나 닫을 때마다 바뀐다 - 응답을 기다리는 사이 닫히거나 다른 책이 열린 초기화를 가려낸다
+let initSession = 0;
+
+// 총 장수를 아직 모르는 동안(열리는 중)인지
+export function isComicInitializing() { return isInitializingProgress; }
 
 export async function initRenderer(bookId, pagesRead, totalPages) {
-  isInitializingProgress = true;
-
   // 이전 도서 캐시 및 DOM 상태 완전 초기화 (도서간 이미지 교차 오염 방지)
   clearComicViewer();
   clearBlobCache();
+  const session = initSession;
+  isInitializingProgress = true;
 
   // 뷰어 초기화가 시작되는 즉시 로딩 오버레이를 화면에 노출합니다.
   showViewerLoading('Loading...', 'Preparing pages');
@@ -298,10 +303,12 @@ export async function initRenderer(bookId, pagesRead, totalPages) {
   } catch (err) {
     console.warn('[Viewer-Comic] Failed to fetch server progress-state, fallback to client params:', err);
   }
+  if (session !== initSession) return;
 
+  const loadedTotalPages = await FileLoader.fetchTotalPagesIfNeeded(bookId, totalPages);
+  if (session !== initSession) return;
   comicCurrentPage = initialPage;
-  comicTotalPages = await FileLoader.fetchTotalPagesIfNeeded(bookId, totalPages);
-  splitModeActive = false; // 책마다 항상 물리 페이지 공간에서 시작
+  comicTotalPages = loadedTotalPages;
 
   Settings.initReadingDirection();
   Settings.initPageStep();
@@ -1028,6 +1035,13 @@ function preloadNextPages() {
 }
 
 export function clearComicViewer() {
+  // 이전 책의 장수가 남아 있으면, 새 책의 장수가 오기 전에 닫을 때 새 책의 books.total_pages로 저장된다
+  // (장수 0이면 진행도를 저장하지 않는다). 책마다 항상 물리 페이지 공간에서 시작한다.
+  initSession++;
+  isInitializingProgress = false;
+  comicCurrentPage = 0;
+  comicTotalPages = 0;
+  splitModeActive = false;
   const wrapper = document.querySelector('.comic-image-wrapper');
   if (wrapper) {
     if (scrollProgressHandler) {

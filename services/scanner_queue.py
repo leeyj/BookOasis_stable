@@ -702,6 +702,10 @@ def _update_batch_book_scan_stage(sq, task_id, stage):
         sq.log(f"Failed to update batch book scan progress: {error}")
 
 
+# Google이 403/429로 거부한 책이 이만큼 연속되면 남은 링크 책은 시도하지 않는다.
+GDRIVE_BLOCK_STOP_COUNT = 3
+
+
 def _process_batch_book_scan(sq, task_id, db_type='general', book_ids=None, **_kwargs):
     """선택 도서를 재스캔하며 현재 순번/작품명을 큐 진행 단계에 기록한다.
 
@@ -769,16 +773,29 @@ def _process_batch_book_scan(sq, task_id, db_type='general', book_ids=None, **_k
                 failures.append(failure)
                 sq.log(f"Batch document cover scan raised an exception: {failure}")
 
+    from utils.drive_helper import is_gdrive_url
+    from services.gdrive_scan_fetch_service import GdriveBlockedError
+    batch_started = time.perf_counter()
+    gdrive_total = gdrive_ok = gdrive_failed = consecutive_blocks = 0
+    not_tried = []
+
     completed = len(document_ids)
     for index, book_id in enumerate(ids, start=1):
         if book_id in document_ids:
             continue
+        is_gdrive_book = db_type != 'audiobook' and is_gdrive_url((books.get(book_id) or {}).get('file_path'))
+        if is_gdrive_book:
+            gdrive_total += 1
+            if consecutive_blocks >= GDRIVE_BLOCK_STOP_COUNT:
+                not_tried.append(book_id)
+                continue
         title = get_title(book_id)
         _update_batch_book_scan_stage(
             sq,
             task_id,
             f'선택 도서 스캔 {index}/{total} · {title} (완료 {completed}/{total})',
         )
+        blocked = success = False
         try:
             success, message, _cover_image = BookScanService.scan_single_book(db_type, book_id)
             if success:
@@ -787,17 +804,39 @@ def _process_batch_book_scan(sq, task_id, db_type='general', book_ids=None, **_k
                 failure = f'{title}: {message or "스캔 실패"}'
                 failures.append(failure)
                 sq.log(f"Batch book scan failed: {failure}")
+        except GdriveBlockedError as block_error:
+            blocked = True
+            failure = f'{title}: {block_error}'
+            failures.append(failure)
+            sq.log(f"Batch book scan blocked by Google: {failure}")
         except Exception as scan_error:
             failure = f'{title}: {scan_error}'
             failures.append(failure)
             sq.log(f"Batch book scan raised an exception: {failure}")
         completed += 1
+        if is_gdrive_book:
+            gdrive_ok += 1 if success else 0
+            gdrive_failed += 0 if success else 1
+            consecutive_blocks = consecutive_blocks + 1 if blocked else 0
+            if consecutive_blocks == GDRIVE_BLOCK_STOP_COUNT:
+                sq.log(f"Google blocked {consecutive_blocks} downloads in a row; skipping the remaining link books")
+
+    if gdrive_total:
+        from utils.gdrive_beta_log import beta_log
+        beta_log('cover_scan.batch', db=db_type, task=task_id, books=gdrive_total, ok=gdrive_ok,
+                 failed=gdrive_failed, not_tried=len(not_tried), stopped=bool(not_tried),
+                 took=time.perf_counter() - batch_started)
 
     single_title = f' · {get_title(ids[0])}' if total == 1 else ''
     summary = f'선택 도서 스캔 완료{single_title} · 성공 {succeeded}/{total}, 실패 {len(failures)}'
+    if not_tried:
+        summary = (f'구글이 다운로드를 연속 {GDRIVE_BLOCK_STOP_COUNT}번 거부해 스캔을 멈췄습니다 · '
+                   f'성공 {succeeded}/{total}, 실패 {len(failures)}, 시도 안 함 {len(not_tried)}. 나중에 다시 시도하세요')
     _update_batch_book_scan_stage(sq, task_id, summary)
     sq.log(summary)
     result_summary = {'books': total, 'succeeded': succeeded, 'errors': len(failures)}
+    if not_tried:
+        result_summary['not_tried'] = len(not_tried)
     if failures:
         failure_details = '; '.join(failures[:5])
         if len(failures) > 5:

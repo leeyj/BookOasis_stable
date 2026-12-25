@@ -190,16 +190,18 @@ def _redirect_cover_compat(filename: str):
     return redirect(target_path, code=307)
 
 
-def _content_refused(db_type, book_id, current_user):
-    """Content rating check like the web viewer (category is applied by the viewer service query).
-    Returns an error response or None."""
+def _content_refused(db_type, book_id, current_user, need_download=False, check_category=False):
+    """Permission check shared with /opds. Views need the content rating only (category is applied by the viewer
+    service query); downloads pass both flags. Returns an error response or None."""
     from api.opds_common.permissions import refusal
-    refused = refusal(db_type, book_id, current_user, need_download=False, check_category=False)
+    refused = refusal(db_type, book_id, current_user, need_download=need_download, check_category=check_category)
     if not refused:
         return None
     print(f"[APP-OPDS] content refused book={db_type}/{book_id} user_id={current_user.get('id')} reason={refused[0]}")
     if refused[0] == 'not_found':
         return jsonify({'error': _t('api.err_book_not_found')}), 404
+    if refused[0] == 'no_download_access':
+        return jsonify({'error': _t('api.err_no_download_access')}), 403
     return jsonify({'error': _t('api.err_no_rating_access')}), 403
 
 
@@ -593,9 +595,14 @@ def app_opds_adult_favorite():
 @app_opds_bp.route('/app-opds/download/<string:db_type>/<int:book_id>', methods=['GET'])
 def app_opds_download_book(db_type: str, book_id: int):
     """타치요미/미혼이 파일을 직접 다운로드하는 엔드포인트"""
-    is_adult = (db_type == 'adult')
-    if not _check_auth_cached(is_adult=is_adult):
+    current_user = _get_authenticated_user_cached(is_adult=(db_type == 'adult'))
+    if not current_user:
         return _unauthorized()
+
+    # Same rules as /opds/download: category permission, download permission, content rating.
+    refused = _content_refused(db_type, book_id, current_user, need_download=True, check_category=True)
+    if refused:
+        return refused
 
     from repositories.book_repository import BookRepository
     row = BookRepository.get_book_basic_info(db_type, book_id)

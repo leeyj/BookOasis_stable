@@ -1,6 +1,6 @@
 # 📖 BookOasis API Endpoints Specification (OpenAPI / Swagger Style)
 
-이 문서는 BookOasis 미디어 서버 백엔드가 노출하는 모든 API 엔드포인트의 입력 파라미터, 요청 바디(Request Body), 응답 스키마(Response JSON) 및 권한 요구사항을 Swagger/OpenAPI 스타일로 정밀하게 명세한 개발자 참조서입니다.
+이 문서는 BookOasis 미디어 서버 백엔드가 노출하는 API 엔드포인트의 입력 파라미터, 요청 바디(Request Body), 응답 스키마(Response JSON) 및 권한 요구사항을 Swagger/OpenAPI 스타일로 명세한 개발자 참조서입니다. 화면 내부에서만 쓰는 엔드포인트는 [15절](#15-문서에-넣지-않은-내부용-엔드포인트)에 이름만 적습니다.
 
 ---
 
@@ -8,7 +8,10 @@
 
 ### 1. 인증 헤더 및 세션
 * **Web API**: 쿠키 기반 Flask Session을 사용합니다. (`session['user_id']` 존재 여부 검사)
-* **OPDS API**: HTTP Basic Authentication (`Authorization: Basic <base64>`)을 준수합니다.
+  * 개별 항목에 권한 표시가 없어도 `/api/*`는 전역 검사로 로그인이 필요합니다(없으면 401). 예외는 토큰으로 인증하는 `/api/webhook/*`와 공개 조회인 `/api/i18n/languages`, `/api/media/plugins/add-plugin-check`입니다.
+  * 기본 비밀번호를 바꾸지 않은 세션은 `/api/*`가 403입니다(`is_default: true`).
+* **OPDS API**: HTTP Basic Authentication (`Authorization: Basic <base64>`)을 준수합니다. 로그인 세션도 받습니다.
+* **DB 스코프**: 값은 `general`(일반) / `adult`(성인) / `audiobook`(오디오북) / `video`(영상 강좌)입니다. 파라미터 이름은 API마다 `type` 또는 `db_type`이니 각 항목을 확인하십시오. 생략하면 대부분 `general`이고, **이름을 틀리면 오류 없이 `general`로 처리됩니다.**
 
 ### 2. 표준 에러 응답 규격 (JSON)
 요청 처리 실패 시 HTTP 상태 코드와 함께 아래의 공통 JSON 객체를 반환합니다.
@@ -18,6 +21,7 @@
   "error": "에러 이유에 대한 다국어 설명문구"
 }
 ```
+스트리밍(`/api/media/stream`, `txt`, `epub*`, `pdf`), 컬렉션, 책갈피·주석, OPDS의 일부 오류는 `success` 없이 `{"error": "..."}`만 반환합니다. 성공 여부는 HTTP 상태 코드로 판단하십시오.
 
 ---
 
@@ -30,13 +34,18 @@
 * **요청 파라미터**:
   | 파라미터명 | 타입 | 필수여부 | 설명 |
   | :--- | :--- | :--- | :--- |
-  | `type` | string | 필수 | DB 스코프 (`general` 또는 `adult`) |
+  | `type` | string | 선택 | DB 스코프 (`general`/`adult`/`audiobook`/`video`, 기본값: `general`) |
   | `name` | string | 필수 | 카테고리 이름 (양끝 공백 제외 최대 25자, 고유값) |
   | `physical_path` | string | 필수 | 파일시스템 절대경로 (멀티경로 시 줄바꿈으로 구분) |
   | `is_remote` | string | 선택 | 원격 마운트 여부 (`1` / `0`) |
   | `rclone_rc_url` | string | 선택 | Rclone Remote Control 주소 (예: `http://localhost:5572`) |
   | `group_id` | integer | 선택 | 가상 상위 그룹 ID. 비우면 미분류로 저장 |
   | `content_kind` | string | 선택 | 카테고리 속성 코드(`manga`, `book` 등, 아래 "카테고리 속성 API" 참고). 생략하거나 비우면 `unspecified`(미지정). 목록에 없는 코드는 400 |
+  | `hide_cover`, `hide_title` | string | 선택 | 표지 / 제목 숨김 (`1` / `0`, 기본 `0`) |
+  | `cover_aspect_ratio` | string | 선택 | 표지 비율 (`4:3` / `16:9` / `1:1`, 기본 `4:3`) |
+  | `icon`, `color` | string | 선택 | 사이드바 아이콘과 색 (기본 `fa-book`, `#94a3b8`) |
+  | `gdrive_copy_remote`, `gdrive_view_local_mirror_path` | string | 선택 | 구글 드라이브 링크 카테고리용 설정(베타) |
+  | `confirm_media_mismatch` | string | 선택 | `1`이면 아래 409 확인을 건너뜁니다 |
 
 * **응답 예시 (200 OK)**:
   ```json
@@ -45,35 +54,43 @@
     "message": "보관함이 생성되었으며 스캔이 대기열에 등록되었습니다."
   }
   ```
+* **응답 (409)**: 경로의 파일 종류가 `type`과 맞지 않아 보이면 등록하지 않고 `{success: false, needs_confirmation: true, error, confirm_message, mismatch_kind}`를 반환합니다. 그대로 진행하려면 `confirm_media_mismatch=1`을 붙여 다시 보냅니다. `edit`도 같습니다.
 
 ---
 
 ### `[POST]` `/api/media/libraries/edit`
-* **설명**: 기존 카테고리의 이름, 경로 및 원격 연결 주소를 수정하고 재스캔을 트리거합니다.
+* **설명**: 기존 카테고리의 이름, 경로, 원격 연결 주소와 표시 옵션을 수정합니다. 재스캔은 **경로가 바뀐 때만** 대기열에 등록됩니다.
 * **권한**: `@admin_required` (관리자 전용)
 * **Content-Type**: `application/x-www-form-urlencoded`
 * **요청 파라미터**:
   | 파라미터명 | 타입 | 필수여부 | 설명 |
   | :--- | :--- | :--- | :--- |
   | `id` | integer | 필수 | 수정 대상 라이브러리 ID |
-  | `type` | string | 필수 | DB 스코프 (`general` 또는 `adult`) |
+  | `type` | string | 선택 | DB 스코프 (`general`/`adult`/`audiobook`/`video`, 기본값: `general`) |
   | `name` | string | 필수 | 변경할 새 카테고리 명 |
   | `physical_path` | string | 필수 | 변경할 파일 시스템 절대 경로 |
   | `is_remote` | string | 선택 | 원격 연결 사용 플래그 |
   | `rclone_rc_url` | string | 선택 | Rclone 원격 API 서버 Endpoint 주소 |
   | `group_id` | integer | 선택 | 변경할 가상 상위 그룹 ID. 비우면 미분류로 이동 |
   | `content_kind` | string | 선택 | 변경할 카테고리 속성 코드. **필드를 보내지 않으면 기존 값을 유지**하고, 빈 문자열이면 미지정으로 바꿉니다 |
+  | `hide_cover`, `hide_title` | string | 선택 | 표지 / 제목 숨김 (`1` / `0`, 기본 `0`) |
+  | `cover_aspect_ratio` | string | 선택 | 표지 비율 (`4:3` / `16:9` / `1:1`, 기본 `4:3`) |
+  | `icon`, `color` | string | 선택 | 사이드바 아이콘과 색 (기본 `fa-book`, `#94a3b8`) |
+  | `gdrive_copy_remote`, `gdrive_view_local_mirror_path` | string | 선택 | 구글 드라이브 링크 카테고리용 설정(베타) |
+  | `confirm_media_mismatch` | string | 선택 | `1`이면 아래 409 확인을 건너뜁니다 |
+
+> ⚠️ `content_kind`를 뺀 선택 항목은 **보내지 않으면 기본값으로 덮어씁니다**(예: `group_id`를 빼면 미분류로 이동, `icon`을 빼면 `fa-book`). 이름만 바꿀 때도 `GET /api/media/libraries`의 현재 값을 함께 보내십시오.
 
 ---
 
 ### 카테고리 속성 API (`content_kind`)
-카테고리를 만화·도서·잡지처럼 분류하는 값입니다. 코어는 값을 저장하고 노출하기만 하며, 연관작품 검색 같은 분류 기준은 플러그인이 이 값을 읽어 사용합니다. 종류 목록은 세션(DB)마다 있고 관리자가 정의합니다.
+카테고리를 만화·도서·잡지처럼 분류하는 값입니다. 코어는 값을 저장하고 노출하며(스캔 동작이 달라지는 `webtoon`·`music`은 아래 참고), 연관작품 검색 같은 분류 기준은 플러그인이 이 값을 읽어 사용합니다. 종류 목록은 세션(DB)마다 있고 관리자가 정의합니다.
 * `POST /api/media/library-kinds/add`: `type`, `code`(영문 소문자로 시작하는 소문자·숫자·`-`·`_` 24자 이내, 생성 후 변경 불가), `name`(25자 이내, 고유)으로 종류 추가
 * `POST /api/media/library-kinds/edit`: `type`, `code`, `name`으로 이름 변경
-* `POST /api/media/library-kinds/delete`: `type`, `code`로 삭제. **기본 종류(`manga`/`novel`/`book`/`magazine`)와 사용 중인 종류는 삭제할 수 없습니다**(사용 중이면 사용하는 카테고리 수를 알려 줍니다)
+* `POST /api/media/library-kinds/delete`: `type`, `code`로 삭제. **기본 종류와 사용 중인 종류는 삭제할 수 없습니다**(사용 중이면 사용하는 카테고리 수를 알려 줍니다)
 * **권한**: 모두 `@admin_required`
 * **조회**: `GET /api/media/libraries` 응답의 `kinds`(`[{code, name, is_builtin, sort_order}]`)와 각 `libraries[].content_kind`(코드, 기본 `unspecified`)·`libraries[].content_kind_name`(표시 이름)을 사용합니다.
-* **기본 종류**: 일반·성인 DB에는 `manga`(만화)·`novel`(소설)·`book`(도서)·`magazine`(잡지)가 시딩됩니다(이름만 변경 가능). 오디오북·영상 DB는 빈 목록으로 시작합니다.
+* **기본 종류**: 일반·성인 DB에는 `manga`(만화)·`novel`(소설)·`book`(도서)·`magazine`(잡지)·`webtoon`(웹툰), 오디오북 DB에는 `music`(음악)이 시딩됩니다(이름만 변경 가능). 영상 DB는 빈 목록으로 시작합니다. `webtoon`(회차가 폴더 대표 표지를 같이 씀)과 `music`(폴더를 앨범으로 봄)은 스캔 동작도 바꿉니다.
 
 ---
 
@@ -91,11 +108,13 @@
 * `POST /api/media/library-groups/add`: `type`, `name`으로 그룹 생성
 * `POST /api/media/library-groups/edit`: `type`, `id`, `name`으로 그룹 이름 변경
 * `POST /api/media/library-groups/delete`: `type`, `id`로 그룹 삭제
+* `POST /api/media/library-groups/move`: 그룹 순서 저장. JSON `{type, items}`
+* `POST /api/media/plugin-groups/assign`: 카테고리 탭이 있는 플러그인을 그룹에 배정. JSON `{type, items}`
 * `POST /api/media/libraries/move`: 카테고리의 그룹 소속과 그룹 내 순서를 일괄 저장
 * **권한**: 모두 `@admin_required`
 * **삭제 정책**: 그룹을 삭제해도 카테고리와 도서는 삭제되지 않으며 해당 카테고리는 미분류로 이동합니다.
 * **조회**: `GET /api/media/libraries` 응답의 `groups`와 각 `libraries[].group_id`를 사용합니다. 일반 사용자에게는 접근 가능한 카테고리가 포함된 그룹만 반환합니다.
-* **이동 요청**: JSON 본문으로 `type`과 모든 카테고리의 `items`를 전달합니다. `items`는 화면 순서대로 `{"id": 12, "group_id": 3}` 형식을 사용하며 미분류는 `group_id: null`입니다.
+* **카테고리 이동 요청**: JSON 본문으로 `type`과 모든 카테고리의 `items`를 전달합니다. `items`는 화면 순서대로 `{"id": 12, "group_id": 3}` 형식을 사용하며 미분류는 `group_id: null`입니다.
 * **정렬 정책**: 서버가 전달 순서를 그룹별 `sort_order`로 재계산해 단일 트랜잭션으로 저장합니다.
 
 ---
@@ -104,7 +123,7 @@
 * **설명**: 전체 카테고리의 백그라운드 스캔 크론 스케줄 주기와 스캔 상태(Status) 목록을 가져옵니다.
 * **권한**: `@admin_required`
 * **쿼리 스트링**:
-  * `type` (string, 필수): 조회 스코프 (`general` / `adult`)
+  * `type` (string, 선택): 조회 스코프 (4종, 기본값: `general`)
 * **응답 예시 (200 OK)**:
   ```json
   {
@@ -115,6 +134,7 @@
         "name": "일반 만화",
         "physical_path": "/data/comics",
         "cron_schedule": "0 3 * * *",
+        "schedule_enabled": 1,
         "last_scanned_at": "2026-07-04 18:27:11",
         "scan_status": "ready",
         "is_remote": 0,
@@ -137,21 +157,27 @@
   | :--- | :--- | :--- | :--- |
   | `username` | string | 필수 | 로그인 계정 아이디 |
   | `password` | string | 필수 | 계정 비밀번호 |
-  | `remember_me` | boolean | 선택 | 자동로그인 설정 여부 |
+  | `remember_me` | boolean | 선택 | 자동로그인 설정 여부. JSON은 `true`, form은 문자열 `on`만 인정 |
 
 * **응답 예시 (200 OK)**:
   ```json
   {
     "success": true,
     "role": "admin",
-    "is_default_password": 0
+    "is_default_password": 0,
+    "has_adult_access": 1,
+    "has_audiobook_access": 1,
+    "has_video_access": 1,
+    "has_download_access": 1,
+    "content_rating_max": 20
   }
   ```
 
 ---
 
 ### `[POST]` `/change-password`
-* **설명**: 로그인된 세션의 사용자 비밀번호를 갱신합니다.
+* **설명**: 로그인된 세션의 사용자 비밀번호를 갱신합니다. 앞뒤 공백을 뺀 4자 이상, 256자 이하여야 합니다.
+* **권한**: `@login_required`
 * **요청 바디 (JSON)**:
   ```json
   {
@@ -164,23 +190,32 @@
 ## 📚 3. 도서 탐색 및 메타데이터 서비스 API (`media_library` / `library`)
 
 ### `[GET]` `/api/media/libraries`
-* **설명**: 현재 로그인된 사용자의 권한 등급 및 성인 인증 권한에 조인 필터링된 카테고리 탭 목록을 반환합니다.
+* **설명**: 현재 로그인한 사용자가 접근할 수 있는 카테고리 목록과 가상 그룹, 속성 종류를 반환합니다. "전체보기"나 "즐겨찾기" 같은 화면용 항목은 들어 있지 않습니다.
 * **쿼리 스트링**:
-  * `type` (string, 필수): `general` / `adult`
+  * `type` (string, 선택): `general` / `adult` / `audiobook` / `video` (기본값: `general`)
 * **응답 예시 (200 OK)**:
   ```json
   {
     "success": true,
     "libraries": [
-      { "id": "home", "name": "전체보기", "physical_path": "" },
-      { "id": 1, "name": "판타지 소설", "physical_path": "/data/novel", "content_kind": "novel", "content_kind_name": "소설" }
+      {
+        "id": 1, "name": "판타지 소설", "physical_path": "/data/novel",
+        "series_count": 120, "book_count": 1830,
+        "content_kind": "novel", "content_kind_name": "소설",
+        "group_id": null, "sort_order": 0, "icon": "fa-book", "color": "#94a3b8",
+        "hide_cover": 0, "hide_title": 0, "cover_aspect_ratio": "4:3",
+        "is_remote": 0, "vfs_refresh_before_scan": 0, "rclone_rc_url": "",
+        "gdrive_copy_remote": "", "gdrive_view_local_mirror_path": ""
+      }
     ],
+    "groups": [ { "id": 3, "name": "소설 모음" } ],
     "kinds": [
       { "code": "manga", "name": "만화", "is_builtin": 1, "sort_order": 1 },
       { "code": "novel", "name": "소설", "is_builtin": 1, "sort_order": 2 }
     ]
   }
   ```
+* **비고**: DB가 잠시 잠겨 있으면 200과 함께 `{success: true, libraries: [], degraded: true, warning}`이 올 수 있습니다. 빈 목록을 "카테고리 없음"으로 처리하기 전에 `degraded`를 확인하십시오.
 
 ---
 
@@ -188,12 +223,20 @@
 * **설명**: 보관함 내의 시리즈(도서 묶음) 리스트를 무한 스크롤 및 검색 조건에 맞게 페이지네이션하여 반환합니다.
 * **비고**: 응답의 `is_favorite` 값은 로그인한 현재 사용자 기준으로 계산됩니다. (계정별 분리)
 * **쿼리 스트링**:
-  * `type` (string, 필수): `general` / `adult`
-  * `library_id` (string, 선택): 특정 보관함 ID (전체일 경우 `home`)
-  * `search` (string, 선택): 서칭 키워드
+  * `type` (string, 선택): `general` / `adult` / `audiobook` / `video` (기본값: `general`)
+  * `library_id` (string, 선택): 카테고리 ID, `all`(전체), `favorite`(즐겨찾기)
+  * `search` (string, 선택): 검색어
   * `page` (integer, 선택): 조회 페이지 번호 (기본: `1`)
-  * `limit` (integer, 선택): 1회당 조회 목록 크기 (기본: 시스템 설정값)
-  * `sort` (string, 선택): 정렬 기준 (`title_asc`, `title_desc`, `date_desc`, `date_asc`)
+  * `limit` (integer, 선택): 1회당 조회 개수 (기본: `30`)
+  * `sort` (string, 선택, 기본 `asc`). 목록에 없는 값은 `asc`로 처리합니다.
+    * `asc` / `desc`: 가나다순 (이름 앞의 `[태그]`는 빼고 비교)
+    * `folder_asc` / `folder_desc`: 폴더 이름 그대로
+    * `date_desc` / `date_asc`: 최신 / 과거 추가순
+    * `count_desc` / `count_asc`: 권수 많은 / 적은 순
+    * `score_desc`: 별점 높은 순
+  * `genres`, `tags` (string, 선택): 쉼표로 구분한 필터. `filter_mode`(`and` / `or`, 기본 `and`)로 결합 방식을 정합니다.
+  * `read_filter` (string, 선택): `exclude_read`(모든 권을 읽은 시리즈 제외) / `only_read`(그런 시리즈만)
+  * `group_by` (`author`, 선택): 작가별 묶음 카드로 반환. `author_key`를 주면 그 작가의 시리즈만 반환합니다.
   * `include_has_metadata` (`1`, 선택): 응답의 `has_metadata`(시리즈에 실제 메타데이터가 있으면 `1`, 없으면 `0`)를 계산해서 채웁니다. 기본은 미계산(`null`)이며, 대형 카테고리에서는 수 초가 더 걸릴 수 있으니 필요한 경우에만 사용하세요.
 * **응답 예시 (200 OK)**:
   ```json
@@ -203,17 +246,28 @@
       {
         "series_name": "나 혼자만 레벨업",
         "library_id": 1,
+        "series_alias": "",
+        "display_name": "나 혼자만 레벨업",
+        "representative_book_id": 198,
         "author": "추공",
-        "publisher": "디앤씨미디어",
-        "created_at": "2026-06-01 12:00:00",
-        "has_books_count": 8,
+        "genre": "판타지",
+        "tags": "헌터물",
+        "book_count": 8,
+        "score": 90,
+        "is_completed": 0,
         "is_favorite": 1,
-        "cover_image": "/covers/1/cover_l1.jpg"
+        "metadata_locked": 0,
+        "has_metadata": null,
+        "content_rating_level": 0,
+        "latest_added": "2026-06-01 12:00:00",
+        "cover_image": "1/cover_l1.jpg?t=1710203948",
+        "cover_align": "center"
       }
     ],
     "has_more": true
   }
   ```
+* **표지 주소**: `cover_image`는 `1/cover_l1.jpg?t=…`처럼 상대경로로 올 수 있습니다. `http`나 `/api/`, `/covers/`로 시작하지 않으면 앞에 `/covers/`를 붙이십시오. 다른 API의 `cover_image`도 같습니다.
 
 ---
 
@@ -221,9 +275,10 @@
 * **설명**: 특정 시리즈의 메타 정보 및 속해 있는 단행본 권차 목록을 순서대로 조회합니다.
 * **비고**: `books[].is_favorite` 값은 로그인한 현재 사용자 기준입니다. (계정별 분리)
 * **쿼리 스트링**:
-  * `type` (string, 필수): `general` / `adult`
+  * `type` (string, 선택): `general` / `adult` / `audiobook` / `video` (기본값: `general`)
   * `series` (string, 필수): 시리즈 명 (원본 `series_name` 또는 설정된 별칭 `series_alias` 수용 가능)
-  * `library_id` (integer/string, 필수): 카테고리 ID (특정 ID 또는 `'all'`, `'home'` 등)
+  * `library_id` (integer/string, 선택): 카테고리 ID (기본값: `all`). 같은 이름의 시리즈가 여러 카테고리에 있으면 지정하십시오.
+  * `representative_book_id` (integer, 선택): 같은 이름의 작품 중 이 도서가 속한 것을 고릅니다. 목록 응답의 같은 이름 필드를 그대로 넘기면 됩니다.
 * **응답 예시 (200 OK)**:
   ```json
   {
@@ -242,6 +297,10 @@
       "books_lv": "",
       "content_rating_level": 0,
       "content_rating_label": "전체이용가",
+      "publication_status": "",
+      "metadata_locked": 0,
+      "has_metadata": 1,
+      "banner_image": "",
       "cover_image": "/covers/1/cover_l1.jpg?t=1710203948"
     },
     "books": [
@@ -262,6 +321,7 @@
     ]
   }
   ```
+* **오디오북·영상**: `books[]`에 트랙/에피소드가 들어 있고, `meta`에는 `id`, `total_duration`, `current_track_id` 또는 `current_episode_id`, `current_time`, `total_progress_pct`, `is_completed`가 있습니다. 음악 카테고리는 `is_music`이 참입니다.
 
 ### `[POST]` `/api/media/detail/edit`
 * **설명**: 시리즈 메타정보를 수동으로 수정합니다. (관리자 전용)
@@ -270,8 +330,10 @@
 * **요청 파라미터**:
   | 파라미터명 | 타입 | 필수여부 | 설명 |
   | :--- | :--- | :--- | :--- |
-  | `type` | string | 필수 | DB 스코프 (`general` 또는 `adult`) |
+  | `type` | string | 선택 | DB 스코프 (`general` / `adult` / `audiobook`, 기본값: `general`) |
   | `series` | string | 필수 | 수정 대상 시리즈명 |
+  | `library_id` | integer | 조건부 | 대상 카테고리. 같은 이름의 시리즈가 여러 카테고리에 있으면 필수(없으면 오류) |
+  | `audiobook_id` | integer | 선택 | `type=audiobook`일 때 대상 오디오북 ID |
   | `series_alias` | string | 선택 | 시리즈 표시 별칭(Alias) |
   | `author` | string | 선택 | 저자 |
   | `isbn` | string | 선택 | ISBN |
@@ -390,8 +452,8 @@
 * **설명**: 압축 해제 없이 ZIP/CBZ 압축 파일 내 특정 페이지 파일을 실시간으로 추출 및 트랜스코딩 서빙합니다.
 * **쿼리 스트링**:
   * `book_id` (integer, 필수): 도서 고유 번호
-  * `page` (integer, 필수): 0-indexed 열람 대상 페이지 번호
-  * `type` (string, 선택): DB 종류 스코프
+  * `page_idx` (integer, 선택): 0부터 세는 페이지 번호 (기본: `0`)
+  * `db_type` (string, 선택): DB 스코프 (`general` / `adult`, 기본값: `general`)
 * **헤더 응답**: `Content-Type: image/webp` 또는 `image/jpeg` (동적 이미지 바이너리)
 
 ---
@@ -405,9 +467,12 @@
     "book_id": 105,
     "page_idx": 7,
     "total_pages": 32,
-    "epub_session": "..."
+    "epub_session": {"cfi": "...", "href": "...", "index": 3, "percent": 42, "fingerprint": "..."},
+    "flush_immediately": false
   }
   ```
+* **필수**: `book_id`, `page_idx`(0부터). `epub_session`은 EPUB만 보냅니다.
+* **비고**: 보통은 버퍼에 모았다가 저장합니다. `flush_immediately: true`는 바로 DB에 쓰고, DB가 바빠 저장하지 못하면 503을 반환합니다. 저장된 위치는 `GET /api/media/progress-state`(13절)로 읽습니다.
 
 ---
 
@@ -415,26 +480,29 @@
 * **설명**: EPUB 압축 파일 내부의 챕터(XHTML/HTML) 목록을 정제하여 순차적인 JSON 배열 형태로 가져옵니다. (내부 삽화 이미지 태그 주소 치환 완료)
 * **쿼리 스트링**:
   * `book_id` (integer, 필수): 도서 고유 번호
-  * `db_type` (string, 필수): DB 종류 스코프 (`general` / `adult`)
+  * `db_type` (string, 선택): DB 종류 스코프 (`general` / `adult`, 기본값: `general`)
 * **응답 예시 (200 OK)**:
   ```json
   {
-    "success": true,
+    "title": "책 제목",
     "chapters": [
       {
-        "id": "cover.xhtml",
         "title": "표지",
         "content": "<div class=\"epub-content\">...</div>"
       }
-    ]
+    ],
+    "toc": []
   }
   ```
+* **비고**: 응답에 `success` 키가 없습니다. 모든 챕터를 한 번에 풀어 응답이 크므로 새로 만드는 뷰어는 11절의 `epub/meta` + `epub/chapter`를 쓰십시오.
 
 ---
 
 ## 📱 5. OPDS 및 모바일 외부 앱 연동 API (OPDS)
 
-모든 OPDS API는 HTTP Basic Authentication (`Authorization: Basic <base64>`) 인증을 공통적으로 적용받습니다.
+OPDS API는 HTTP Basic Authentication (`Authorization: Basic <base64>`) 또는 로그인 세션으로 인증합니다. 예외는 두 가지입니다: 검색어 없는 `/opds/search`·`/opds-adult/search`(OpenSearch 설명)는 인증이 없고, `/opds/download`와 `/opds/pse`는 피드가 링크에 붙인 서명 토큰(`?token=`)도 받습니다. 성인 피드는 관리자만 쓸 수 있습니다.
+
+e-paper 기기용 피드(`/opds-epaper/v1`)는 [device-api.md](./device-api.md)에 따로 적습니다.
 
 ### `[GET]` `/opds`
 * **설명**: 일반 도서 전용 OPDS 카탈로그의 네비게이션 최상위 피드(Atom XML)를 가져옵니다.
@@ -449,6 +517,13 @@
 * **응답 규격**:
   * 키워드(`q`)가 비어 있을 경우: OpenSearch Description XML 문서 (`application/opensearchdescription+xml`)
   * 키워드(`q`)가 존재할 경우: 검색 결과 매칭 도서 목록 Atom XML 피드 (`application/atom+xml`)
+
+### 하위 피드와 파일 받기
+성인은 같은 경로의 `/opds/adult/…`(별칭 `/opds-adult/…`)를 씁니다. 앱은 주소를 만들지 말고 피드의 링크를 따라가십시오.
+* `[GET]` `/opds/library/<lib_id>` — 카테고리의 시리즈
+* `[GET]` `/opds/series/<lib_id>/<series_name>` — 시리즈의 권
+* `[GET]` `/opds/recently-added`, `/opds/recently-read` — 신규 추가, 최근 읽은 도서
+* `[GET]` `/opds/download/<db_type>/<book_id>` — 원본 파일. 카테고리 권한이 없으면 404, 다운로드 권한이 없거나 열람 등급을 넘으면 403. `.zip`은 `.cbz` 이름으로 내려갑니다.
 
 ### `[GET]` `/opds/pse/<db_type>/<book_id>/<page>`
 * **설명**: OPDS-PSE 페이지 스트리밍. 만화 한 페이지 이미지(`page`는 0부터). 피드의 `http://vaemendis.net/opds-pse/stream` 링크(`pse:count` = 페이지 수)가 가리킨다. 페이지 수를 아는 ZIP/CBZ/이미지 폴더 도서에만 링크가 붙는다.
@@ -469,39 +544,48 @@ KOReader "진행 상황 동기화"의 사용자 지정 서버 주소는 `/kosync
 * **설명**: 타치요미/미혼(Tachiyomi/Mihon) 등 비표준 OPDS 클라이언트를 위한 전용 엔드포인트입니다. 내부 성능 캐시를 탑재하고 있습니다.
 
 ### `[GET]` `/app-opds/search` / `/app-opds-adult/search`
-* **설명**: 타치요미/미혼 전용 캐시 기능이 결합된 검색 엔드포인트입니다.
-* **쿼리 스트링**:
-  * `q` 또는 `query` (string, 선택): 검색할 책 제목, 시리즈명, 저자 키워드.
-* **응답 규격**:
-  * 키워드(`q`)가 비어 있을 경우: OpenSearch Description XML 문서
-  * 키워드(`q`)가 존재할 경우: 검색 결과 매칭 도서 목록 Atom XML 피드
+* **현재 꺼져 있습니다.** 어떤 요청이든 503과 `{"success": false, "error": "App-OPDS search is temporarily disabled"}`를 반환합니다. 검색은 아래 `/app-opds/api/media/list?search=` 또는 `/opds/search`를 쓰십시오.
 
-### `[GET]` `/opds/favorite` / `/opds/adult/favorite` / `/app-opds/favorite` / `/app-opds/adult/favorite`
+### `[GET]` `/app-opds/download/<db_type>/<book_id>`
+* **설명**: 원본 파일을 내려받습니다. 권한 규칙과 상태 코드는 `/opds/download`와 같습니다(3.3.4부터).
+
+### `/app-opds/api/media/*` (앱용 JSON API)
+웹 API와 같은 응답을 Basic Auth로 받는 경로입니다. 성인은 `/app-opds-adult/api/media/*`를 씁니다(관리자만).
+* `[GET]` `list`, `all-list`, `libraries`, `detail`, `books/<book_id>/info` — 쿼리는 웹 API와 같고 DB 스코프는 `type`. `list`는 `library_id`, `search`, `sort`, `page`, `limit`만 받고, `libraries`에는 `groups`·`kinds`가 없습니다.
+* `[GET]` `stream`(`book_id`, `page_idx`), `txt`(`book_id`), `pdf`(`book_id`, Range 지원) — DB 스코프는 `db_type`. 카테고리 권한과 열람 등급을 검사합니다.
+* `[GET]` `progress-state`, `[POST]` `progress`, `unread`, `preload-next-book` — DB 스코프는 `db_type`. `unread`는 `book_id` 한 권만 처리합니다.
+* 그 밖: `[GET|POST]` `/app-opds/login`(인증 확인), `[GET]` `/app-opds/covers/<path>`(`/covers/`로 이동), 하위 피드 `/app-opds/library/<lib_id>`, `/app-opds/series/<lib_id>/<series_name>`, `/app-opds/recently-added`, `/app-opds/recently-read` (성인은 `/app-opds/adult/…`)
+
+### `[GET]` `/opds/favorite` / `/opds/adult/favorite` / `/opds-adult/favorite` / `/app-opds/favorite` / `/app-opds/adult/favorite`
 * **설명**: 즐겨찾기 전용 피드(Atom XML)를 반환합니다.
-* **비고**: Basic Auth로 인증된 사용자 계정 기준의 즐겨찾기만 반환합니다. (계정별 분리)
+* **비고**: 인증된 사용자 계정 기준의 즐겨찾기만 반환합니다. (계정별 분리)
 
 ---
 
 ## 📡 6. 외부 연동 및 자동화용 웹훅 API (Webhook)
 
 ### `[GET]` 또는 `[POST]` `/api/webhook/scan`
-* **설명**: 외부 마운트 제어(gd-poller 등)나 자동화 갱신 트리거 시, 세션 로그인 없이 헤더나 쿼리 스트링 보안 토큰만으로 라이브러리 스캔 작업을 즉시 대기열에 비동기 등록합니다. `path`를 함께 지정하면 라이브러리 전체가 아닌 해당 폴더(시리즈) 하나만 즉시 동기 스캔+등록합니다.
-* **권한**: 비세션 인증 (단, `.env`의 `WEBHOOK_TOKEN`과 매칭 검증 필수)
+* **설명**: 외부 마운트 제어(gd-poller 등)나 자동화 갱신 트리거 시, 세션 로그인 없이 쿼리 스트링이나 form의 보안 토큰만으로 라이브러리 스캔 작업을 즉시 대기열에 비동기 등록합니다. `path`를 함께 지정하면 라이브러리 전체가 아닌 해당 폴더(시리즈) 하나만 즉시 동기 스캔+등록합니다.
+* **권한**: 비세션 인증 (`WEBHOOK_TOKEN`과 일치해야 함). 토큰 값은 DB 설정 `WEBHOOK_TOKEN`이 우선이고, 비어 있으면 `.env` 값을 씁니다.
+* **주의**: 이 API는 `X-Webhook-Token` 헤더를 읽지 않습니다. 헤더는 아래 두 조회 API에서만 됩니다.
 * **요청 파라미터**:
   | 파라미터명 | 타입 | 필수여부 | 설명 |
   | :--- | :--- | :--- | :--- |
-  | `token` | string | 필수 | `.env`에 정의된 `WEBHOOK_TOKEN` 보안 API 토큰값 |
+  | `token` | string | 필수 | `WEBHOOK_TOKEN` 값 |
   | `library_id` | integer | 필수 | 동기화 스캔을 수행할 대상 라이브러리 카테고리의 고유 ID |
-  | `type` | string | 선택 | 라이브러리 데이터베이스 영역 (`general` 또는 `adult`, 디폴트: `general`) |
+  | `type` | string | 선택 | 라이브러리 데이터베이스 영역 (`general`/`adult`/`audiobook`/`video`, 기본값: `general`) |
+  | `force` | string | 선택 | `1` / `true` / `on`이면 강제 스캔 |
   | `path` | string | 선택 | 라이브러리 물리 경로 기준 상대경로. 지정 시 전체 스캔 대신 해당 폴더 하나만 즉시 동기 스캔 |
 
 * **응답 예시 (200 OK)**:
   ```json
   {
     "success": true,
+    "already_queued": false,
     "message": "\"만화_완결A (general)\" 스캔 작업이 대기열에 성공적으로 등록되었습니다."
   }
   ```
+  이미 실행 중이거나 대기 중이면 새로 넣지 않고 `already_queued: true`로 200을 반환합니다. `path`를 지정한 호출의 응답에는 `already_queued`가 없습니다.
 * **응답 예시 (401 Unauthorized - 토큰 오류)**:
   ```json
   {
@@ -580,16 +664,17 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 
 - 대상 URL 설정:
   - `WEBHOOK_EVENT_ENDPOINT` (단일)
-  - `WEBHOOK_EVENT_ENDPOINTS` (다중, 쉼표/개행/세미콜론 구분)
+  - `WEBHOOK_EVENT_ENDPOINTS` (다중, 쉼표/개행/세미콜론 구분). 값이 있으면 `WEBHOOK_EVENT_ENDPOINT`보다 우선
 - 관련 설정:
-  - `WEBHOOK_EVENT_TIMEOUT` (초)
-  - `WEBHOOK_EVENT_RETRY` (재시도 횟수)
+  - `WEBHOOK_EVENT_TIMEOUT` (초, 기본 5)
+  - `WEBHOOK_EVENT_RETRY` (재시도 횟수, 기본 2, 최대 5)
   - `WEBHOOK_EVENT_SECRET` (설정 시 `X-BookOasis-Signature` HMAC-SHA256 헤더 포함)
 
 * **발행 이벤트 타입**:
   - `book.new` : 신규 도서 감지 시
   - `book.read` : 독서 진행도 증가 시
   - `book.finish` : 완독 전이(미완료 -> 완료) 시
+  - `tts.ready` : 듣기 음성 미리 만들기 완료 시. `Metadata` 필드가 아래 표와 다르므로 [guide_plugins.md](./guide_plugins.md)의 `tts.ready` 항목을 보십시오
 
 * **요청 메서드**: `POST`
 * **Content-Type**: `application/json`
@@ -632,6 +717,8 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 
 #### 이벤트 필드 보장/Nullable 규격표
 
+`book.*` 이벤트 기준입니다.
+
 | 필드 경로 | 타입 | 보장 여부 | Nullable | 비고 |
 | :--- | :--- | :--- | :--- | :--- |
 | `event` | string | 항상 포함 | 아니오 | `book.new`, `book.read`, `book.finish` |
@@ -662,13 +749,15 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 
 플러그인이나 커스텀 스크립트 등 프론트엔드 환경에서 특정 도서를 클릭했을 때 상세 뷰어 화면으로 페이지 전환을 유발하려는 경우, 아래의 전역 함수를 호출할 수 있습니다.
 
-### `window.openBookDetail(event, seriesName, libraryId)`
+### `window.openBookDetail(event, seriesName, libraryId, representativeBookId, displayTitle)`
 * **설명**: 메인 대시보드 또는 그리드 화면을 숨기고 지정한 시리즈의 상세 단행본 목록 화면(`detail` view)을 활성화하여 렌더링합니다.
 * **파라미터**:
   * `event` (Object, 선택/nullable): 마우스 클릭 이벤트 객체 (필요하지 않은 경우 `null` 입력)
   * `seriesName` (string, 필수): 이동하려는 시리즈명
   * `libraryId` (integer/string, 선택/nullable): 해당 시리즈가 소속된 라이브러리 카테고리 ID
     * *Tip*: `libraryId`를 모르는 경우 `null` 또는 `'all'`을 전달하면, 백엔드 서비스가 DB에서 해당 시리즈의 실제 소속 라이브러리를 역추적하여 매핑해주므로 안전하게 호출이 가능합니다.
+  * `representativeBookId` (integer, 선택): 같은 이름의 작품이 여럿일 때 대상을 고를 대표 도서 ID
+  * `displayTitle` (string, 선택): 상세 화면에 표시할 제목
 * **호출 예시**:
   ```javascript
   // 시리즈 상세화면 강제 이동 (라이브러리 자동 매핑)
@@ -727,7 +816,7 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ### `[GET]` `/api/media/category-plugins`
 * **설명**: 사이드바 및 뷰포트에 마운트할 활성화된 카테고리 레벨 플러그인 목록을 반환합니다. (일반 사용자의 경우 권한이 차단된 플러그인은 자동 필터링됨)
 * **쿼리 파라미터**:
-  * `type` (string, 선택): DB 구분 (`general` / `adult`)
+  * `type` (string, 선택): DB 구분 (`general` / `adult` / `audiobook` / `video`). 플러그인이 `sessions`로 선언한 세션에만 나옵니다(선언이 없으면 `general`)
 * **응답 예시 (200 OK)**:
   ```json
   {
@@ -739,7 +828,8 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
         "category_id": "plugin_stats_dashboard",
         "title": "독서 통계 센터",
         "icon": "fa-solid fa-chart-column",
-        "order": 90
+        "order": 90,
+        "group_id": null
       }
     ]
   }
@@ -748,16 +838,15 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ---
 
 ### `[GET]` `/api/media/plugins/<plugin_id>/ui`
-* **설명**: 듀얼 UI 서빙 사양에 따라 플러그인의 HTML5, CSS, JS 번들 템플릿 자원을 서빙합니다.
+* **설명**: 플러그인의 카테고리 풀페이지 UI 번들(`index.html`, `style.css`, `script.js`)을 반환합니다. 번들이 없으면 404. 환경설정 화면 번들은 이 API가 아니라 `metadata/plugins/manage` 응답으로 받습니다.
 * **URL 파라미터**:
   * `plugin_id` (string, 필수): 플러그인 고유 ID (예: `stats_dashboard`)
-* **쿼리 파라미터**:
-  * `target` (string, 선택): 서빙 뷰 타겟 (`view` = 카테고리 풀페이지 뷰 (`index.html`), `settings` = 환경설정 카드 폼 (`settings.html`), 기본값: `view`)
 * **응답 예시 (200 OK)**:
   ```json
   {
     "success": true,
-    "ui": {
+    "plugin_id": "stats_dashboard",
+    "bundle": {
       "html": "<div class=\"stats-view-container\">...</div>",
       "css": "/* style.css */",
       "js": "/* script.js */"
@@ -768,15 +857,15 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ---
 
 ### `[GET]` `/api/media/plugins/add-plugin-check`
-* **설명**: 비공개(private) 플러그인이 자기 자신의 선택적 활성화 여부를 스스로 판단할 수 있도록 하는 조회 API. 운영자가 `.env`/docker-compose override 또는 DB `settings` 테이블의 `ADD_PLUGIN` 값을 조회 대상 `plugin_id`와 정확히 일치하도록 설정해두지 않는 한 항상 `enabled: false`를 반환합니다. 베타 테스트 단계이므로 현재는 고정된 단일 plugin_id `-----`만 지원하며, 그 외 값은 항상 `enabled: false`입니다. 자세한 사용법은 [guide_plugins.md](./guide_plugins.md#비공개private-플러그인-선택적-활성화-add_plugin-베타-테스트-단계)를 참고하세요.
-* **권한**: 없음 (로그인 세션 불필요, 다른 플러그인 부트스트랩용 API와 동일한 공개 조회 성격)
+* **설명**: 비공개(private) 플러그인이 자기 자신의 선택적 활성화 여부를 스스로 판단할 수 있도록 하는 조회 API. 운영자가 `.env`/docker-compose override 또는 DB `settings` 테이블의 `ADD_PLUGIN` 값을 조회 대상 `plugin_id`와 정확히 일치하도록 설정해두지 않는 한 항상 `enabled: false`를 반환합니다. 베타 테스트 단계이므로 현재는 고정된 단일 plugin_id `security-bookoasis-plugin`만 지원하며, 그 외 값은 항상 `enabled: false`입니다. 자세한 사용법은 [guide_plugins.md](./guide_plugins.md#비공개private-플러그인-선택적-활성화-add_plugin-베타-테스트-단계)를 참고하세요.
+* **권한**: 없음 (3.3.4부터). 플러그인의 서버 쪽 코드가 세션 없이 호출합니다. 3.3.3 이하는 세션이 없으면 401이라 게이트가 늘 꺼짐으로 판정됩니다.
 * **쿼리 파라미터**:
   * `plugin_id` (string, 필수): 활성화 여부를 확인할 플러그인 ID
 * **응답 예시 (200 OK)**:
   ```json
   {
     "success": true,
-    "plugin_id": "-----",
+    "plugin_id": "security-bookoasis-plugin",
     "enabled": true
   }
   ```
@@ -788,7 +877,8 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 * **설명**: 플러그인의 대시보드 미니 위젯 및 카테고리 풀페이지 전용 동적 쿼리 데이터(`stats`, `items`)를 조회합니다.
 * **쿼리 파라미터**:
   * `type` (string, 선택): DB 구분 (`general` / `adult`, 기본값: `general`)
-  * `limit` (integer, 선택): 위젯 아이템 노출 개수 (기본값: `3`)
+  * `limit` (integer, 선택): 위젯 아이템 노출 개수 (기본값: `10`)
+* **비고**: 플러그인에 대시보드 UI 번들이 있으면 응답에 `html`, `css`, `js`가 함께 옵니다. `admin_only` 플러그인은 관리자가 아니면 403입니다.
 
 ---
 
@@ -817,8 +907,8 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 * **비고**:
   * `genre`/`tags`/`author` 각각 최대 20건, 겹침 개수(`score`) 내림차순 정렬.
   * 기준 시리즈에 장르/태그 정보가 없으면 `genre_is_fallback`/`tags_is_fallback`이 `true`가 되고 대신 동일 카테고리 최신 등록 시리즈로 채워집니다. `author`는 폴백이 없으며 겹치는 작가가 없으면 빈 배열입니다.
-  * 결과에서 현재 세션 사용자가 이미 읽은 시리즈(읽기 이력)와 기준 시리즈 자기 자신은 항상 제외됩니다 - "이미 읽은 건 다시 추천하지 않는다"는 스마트 추천 탭의 의도가 그대로 적용되며, 별도로 끌 수 있는 옵션은 없습니다.
-  * 응답은 시리즈+카테고리 단위로 최대 1시간 캐시됩니다(같은 시리즈를 다시 요청하면 이후 조회 시각 기준 최신 읽기 이력이 즉시 반영되지 않을 수 있음).
+  * 기준 시리즈 자신과 사용자의 최근 읽기 이력에 있는 시리즈는 제외합니다. 이력은 `/api/media/history`와 같은 범위(기본 30건, 설정 `RECENT_BOOKS_LIMIT`)라, 오래전에 읽은 시리즈는 다시 나올 수 있습니다. "다 읽은 책 숨기기" 설정이 켜져 있으면 완독한 시리즈도 이력에서 빠져 추천에 나올 수 있습니다.
+  * 응답은 사용자마다 시리즈+카테고리 단위로 최대 1시간 캐시됩니다. 접근 권한이 없는 카테고리의 시리즈는 나오지 않습니다.
 
 ---
 
@@ -870,7 +960,7 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ### `[GET]` `/api/media/plugins/load-status`
 * **설명**: 관리자 대시보드 상단 플러그인 상태 패널용 API. 조회 시점에 플러그인 discovery를 1회 갱신한 뒤, 플러그인별 최신 로드 성공/실패 상태와 최근 상태 변화 이력을 반환합니다. 세션 쿠키 인증이라 외부 프로그램은 대신 `/api/webhook/plugins/status`(토큰 인증)를 사용해야 합니다.
 * **권한**: `@admin_required`
-* **응답 형식**: `/api/webhook/plugins/status`와 동일(아래 6번 섹션 참고)
+* **응답 형식**: `/api/webhook/plugins/status`와 동일(위 6번 섹션 참고)
 
 ---
 
@@ -883,19 +973,18 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ### `[POST]` `/api/media/metadata/plugins/toggle`
 * **설명**: 특정 플러그인의 활성화/비활성화 상태를 설정하고 영구 반영합니다.
 * **권한**: `@admin_required`
+* **Content-Type**: `application/x-www-form-urlencoded` (**JSON 본문은 읽지 않아 400이 됩니다**)
 * **요청 파라미터**:
-  ```json
-  {
-    "plugin_id": "stats_dashboard",
-    "enabled": true
-  }
-  ```
+  * `plugin_id` (string, 필수)
+  * `enabled` (string, 선택): `1` = 켜기, `0` = 끄기 (기본값: `1`)
+  * `type` (string, 선택): DB 스코프 (기본값: `general`)
 
 ---
 
 ### `[POST]` `/api/media/metadata/plugins/save-config`
 * **설명**: 플러그인 환경설정 카드 폼에서 변경된 스키마 설정값(`config_schema`)을 저장합니다.
 * **권한**: `@admin_required`
+* **요청 파라미터** (JSON 또는 form): `plugin_id`(필수), `config`(필수), `type`(선택, 기본값 `general`)
 
 ---
 
@@ -960,21 +1049,21 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ---
 
 ### 플러그인용 외부 도메인 웹뷰 / 프록시 API (`plugin_webview_routes`)
-플러그인은 자체 Flask 라우트를 등록할 수 없으므로, 외부 URL을 서버에서 대신 fetch해야 하는 플러그인은 아래 코어 공용 엔드포인트를 재사용합니다. 클라이언트에서는 원시 엔드포인트 대신 `window.BookOasisPlugin.getProxyUrl()` / `getStreamProxyUrl()` / `openWebview()` / `downloadToLibrary()`를 쓰는 것이 정석입니다 (자세한 사용법은 [guide_plugins.md §10](./guide_plugins.md#10--외부-도메인-웹뷰--다운로드-api) 참고). 모든 요청은 요청자 본인이 [설정 > 외부 도메인] 탭에 등록한 화이트리스트 + SSRF 방어(`services/ssrf_guard.py`: 사설/루프백/링크로컬 IP 차단, 리다이렉트 매 hop 재검증)를 통과해야 합니다.
+플러그인은 자체 Flask 라우트를 등록할 수 없으므로, 외부 URL을 서버에서 대신 fetch해야 하는 플러그인은 아래 코어 공용 엔드포인트를 재사용합니다. 클라이언트에서는 원시 엔드포인트 대신 `window.BookOasisPlugin.getProxyUrl()` / `getStreamProxyUrl()` / `openWebview()` / `downloadToLibrary()`를 쓰는 것이 정석입니다 (자세한 사용법은 [guide_plugins.md §10](./guide_plugins.md#10--외부-도메인-웹뷰--다운로드-api) 참고). 모든 요청은 관리자가 [설정 > 외부 도메인] 탭에 등록한 화이트리스트(서버 전체 공용) + SSRF 방어(`services/ssrf_guard.py`: 사설/루프백/링크로컬 IP 차단, 리다이렉트 매 hop 재검증)를 통과해야 합니다.
 
 #### `[GET]` `/api/webview/whitelist`
-* **설명**: 요청자 본인의 외부 도메인 화이트리스트 목록을 조회합니다.
+* **설명**: 서버 전체에 적용되는 외부 도메인 화이트리스트를 조회합니다. 사용자별 목록이 아닙니다.
 * **권한**: `@login_required`
 * **응답 예시 (200 OK)**: `{"success": true, "domains": [{"pattern": "example.com", "added_at": "2026-08-30T00:00:00Z"}]}`
 
 #### `[POST]` `/api/webview/whitelist`
 * **설명**: 도메인 패턴(`example.com` 또는 `*.example.com`)을 화이트리스트에 추가합니다. 이미 등록되어 있으면 멱등하게 성공 처리됩니다.
-* **권한**: `@login_required`
+* **권한**: `@admin_required`
 * **요청 파라미터**: `{"domain": "example.com"}`
 
 #### `[DELETE]` `/api/webview/whitelist`
 * **설명**: 화이트리스트에서 도메인을 제거합니다(존재 여부와 무관하게 항상 성공).
-* **권한**: `@login_required`
+* **권한**: `@admin_required`
 * **요청 파라미터**: `{"domain": "example.com"}` (쿼리스트링 `?domain=`도 허용)
 
 #### `[GET, POST]` `/api/webview/proxy`
@@ -1023,12 +1112,19 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
   {
     "success": true,
     "users": [{"id": 1, "username": "admin", "role": "admin", "has_adult_access": 1}],
-    "categories": [
-      {"id": 1, "name": "일반 소설", "db_type": "general"},
-      {"id": "plugin_stats_dashboard", "name": "🧩 독서 통계 센터", "db_type": "plugin"}
-    ],
-    "permissions": {
-      "1": {"general_1": true, "plugin_plugin_stats_dashboard": true}
+    "sessions": [{"id": "general", "title": "일반 도서", "subtitle": "...", "kind": "matrix"}],
+    "matrices": {
+      "general": {
+        "categories": [
+          {"id": 1, "name": "일반 소설", "db_type": "general"},
+          {"id": "plugin_stats_dashboard", "name": "🧩 독서 통계 센터", "db_type": "plugin"}
+        ],
+        "permissions": {
+          "1": {"general_1": true, "general_plugin_stats_dashboard": true}
+        }
+      },
+      "audiobook": {"categories": [], "permissions": {}},
+      "video": {"categories": [], "permissions": {}}
     }
   }
   ```
@@ -1047,12 +1143,20 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
     "target_db": "plugin"
   }
   ```
+* **비고**: `target_db`는 `general` / `audiobook` / `video` / `plugin`(기본값: `general`). `library_id`가 `plugin_`으로 시작하면 플러그인 권한으로 처리합니다. 성인 서재는 카테고리별이 아니라 `update-adult`로 켜고 끕니다.
+
+### `[POST]` `/api/admin/permissions/bulk-update` / `/api/admin/permissions/copy-from-user`
+* **설명**: 카테고리 권한을 한 번에 바꿉니다. 응답은 둘 다 `{success, applied, errors: [{index, error}]}`이고, 일부가 실패해도 200이므로 `errors`를 확인하십시오.
+* **권한**: `@admin_required`
+* **`bulk-update` 본문**: `{"changes": [{"user_id": 2, "library_id": 1, "has_access": true, "target_db": "general"}]}`
+* **`copy-from-user` 본문**: `{"source_user_id": 2, "target_user_ids": [3, 4], "target_db": "general"}`
 
 ---
 
 ### `[POST]` `/api/admin/permissions/update-adult`
-* **설명**: 특정 사용자 계정의 성인 서재 접근 허용 여부를 글로벌 변경합니다.
+* **설명**: 특정 사용자 계정의 성인 서재 접근 허용 여부를 글로벌 변경합니다. 오디오북과 영상 강좌는 같은 형식의 `update-audiobook`(`has_audiobook_access`), `update-video`(`has_video_access`)를 씁니다.
 * **권한**: `@admin_required`
+* **요청 본문**: `{"user_id": 2, "has_adult_access": true}`
 
 ---
 
@@ -1085,18 +1189,21 @@ BookOasis는 외부 수신 서버로 도서 이벤트를 `POST` 전송할 수 �
 ### `[GET]` `/api/admin/trash`
 * **설명**: 소프트 삭제(`is_deleted = 1`) 처리되어 휴지통에 보관된 도서 메타데이터 목록을 조회합니다.
 * **권한**: `@admin_required`
+* **응답**: `{success, general: [], adult: [], audiobook: [], video: []}`
 
 ---
 
 ### `[POST]` `/api/admin/trash/restore`
 * **설명**: 휴지통에 보관된 선택 도서들을 정상 복구합니다.
 * **권한**: `@admin_required`
+* **요청 본문**: `{"db_type": "general", "book_ids": [1, 2]}`
 
 ---
 
 ### `[POST]` `/api/admin/trash/empty`
-* **설명**: 휴지통에 보관된 도서 메타데이터 및 연결 파일을 영구 삭제합니다.
+* **설명**: 휴지통에 보관된 도서의 DB 기록(메타데이터, 읽기 이력, 즐겨찾기, 책갈피 등)과 더 쓰이지 않는 표지 이미지를 영구 삭제합니다. 책 원본 파일은 지우지 않습니다.
 * **권한**: `@admin_required`
+* **요청 본문**: `{"db_type": "general", "library_id": 1, "book_ids": [1, 2]}`. `book_ids`를 빼면 그 카테고리 전체, `library_id`까지 빼면 그 DB의 휴지통 전체입니다.
 
 ---
 
@@ -1148,7 +1255,7 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 * **권한**: 로그인 사용자 (`@login_required`)
 * **캐시 정책**: `no-store`, `no-cache`
 * **쿼리 파라미터**:
-  * `type` (string, 선택): DB 스코프 (`general` / `adult` / `audiobook`, 기본값: `general`)
+  * `type` (string, 선택): DB 스코프 (4종, 기본값: `general`)
 * **갱신 주기**: 기본 웹 UI에서 2초마다 조회합니다. 기존 카테고리 스피너와 스캔 활동 패널이 같은 응답을 공유하므로 추가 폴링은 발생하지 않습니다.
 * **응답 예시 (200 OK)**:
   ```json
@@ -1170,6 +1277,7 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
         "enqueued_at": "2026-08-08 10:00:00",
         "started_at": "2026-08-08 10:00:03",
         "stage": null,
+        "elapsed_seconds": 42,
         "library_name": "판타지 소설"
       },
       "pending": [
@@ -1184,8 +1292,12 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
           "stage": null,
           "library_name": "일반 만화"
         }
-      ]
+      ],
+      "recent_book_scans": []
     },
+    "tts_pregen": null,
+    "system_warnings": [],
+    "notifications": [],
     "has_running": true,
     "has_pending": true,
     "pending_count": 1
@@ -1196,6 +1308,8 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
   * `tasks`: 사용자 표시용 상태 문구 배열
   * `raw_status.running`: 현재 실행 작업 1건 또는 `null`
   * `raw_status.pending`: 대기 작업 배열
+  * `raw_status.recent_book_scans`: 최근 끝난 개별 도서 스캔
+  * `tts_pregen`: 음성 미리 만들기 상태, `system_warnings`: 시스템 경고(관리자만)
   * `stage`: 워커가 세부 단계를 기록한 경우에만 값이 있으며 일반 스캔에서는 `null`일 수 있음
   * 파일 단위 진행률이나 현재 파일 경로는 현재 응답 계약에 포함되지 않음
   * `notifications`: 알림센터 공통 항목 배열 (`services/notification_service.py`). 로그인 사용자 기준으로 이미 걸러져 있다
@@ -1217,20 +1331,18 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ---
 
 ### `[POST]` `/api/media/libraries/<int:library_id>/scan-path`
-* **설명**: 라이브러리 전체를 다시 훑는 주기/전체 스캔과 달리, 방금 파일시스템에 추가/변경된 **도서 1권이 들어있는 폴더 또는 시리즈 폴더 하나만** 즉시 스캔하여 등록/갱신합니다. (도서 1권이라도 파일 단독이 아니라 그 파일이 들어있는 **폴더**를 대상으로 합니다 — 위 `path` 파라미터 경고 참고) 백그라운드 큐에 적재되지 않고 **동기(sync) 방식**으로 요청 응답 시점에 스캔이 완료되며, 이동/삭제 동기화도 해당 하위 경로로만 한정되어 라이브러리의 다른 도서에는 영향을 주지 않습니다.
+* **설명**: 라이브러리 전체를 다시 훑는 주기/전체 스캔과 달리, 방금 파일시스템에 추가/변경된 **도서 1권이 들어있는 폴더 또는 시리즈 폴더 하나만** 즉시 스캔하여 등록/갱신합니다. (도서 1권이라도 파일 단독이 아니라 그 파일이 들어있는 **폴더**를 대상으로 합니다 — 아래 `path` 설명 참고) 백그라운드 큐에 적재되지 않고 **동기(sync) 방식**으로 요청 응답 시점에 스캔이 완료되며, 이동/삭제 동기화도 해당 하위 경로로만 한정되어 라이브러리의 다른 도서에는 영향을 주지 않습니다.
 * **권한**: `@admin_required` (세션 쿠키 로그인 필요 — 아래 "외부 연동 시 인증" 참고)
 * **Content-Type**: `application/x-www-form-urlencoded`
 * **요청 파라미터**:
   | 파라미터명 | 타입 | 필수여부 | 설명 |
   | :--- | :--- | :--- | :--- |
   | `type` | string | 선택 | DB 스코프 (`general` / `adult` / `audiobook`, 기본값: `general`) |
-  | `path` | string | 필수 | **디렉토리(폴더) 경로**만 허용. 스캔할 폴더의 **라이브러리 `physical_path` 루트 기준 상대경로** (예: `작가A/시리즈B`). 라이브러리에 루트 경로가 여러 줄로 설정된 경우 각 루트에 순서대로 결합해 실제 존재하는 경로를 찾습니다. |
+  | `path` | string | 필수 | 스캔할 폴더의 **라이브러리 `physical_path` 루트 기준 상대경로** (예: `작가A/시리즈B`). 라이브러리에 루트 경로가 여러 줄로 설정된 경우 각 루트에 순서대로 결합해 실제 존재하는 경로를 찾습니다. |
   | `force` | boolean/string | 선택 | 강제 재스캔 여부 (`true` / `1`). 이미 등록된 파일도 메타데이터를 다시 병합합니다. |
 
-> ⚠️ **`path`는 반드시 폴더 경로여야 하며, `.zip`/`.cbz`/`.epub` 등 파일 경로는 지원하지 않습니다.**
-> 외부 프로그램이 파일시스템 변경 감지 시 특정 파일(예: `작가A/시리즈B/03권.zip`) 하나만 캐치하더라도, 이 API에는 그 **파일의 부모 폴더** (`작가A/시리즈B`)를 넘겨야 합니다.
-> 파일 경로를 그대로 넘기면 내부적으로 `os.walk()`가 해당 경로에서 아무 것도 찾지 못해 **조용히 아무 것도 스캔되지 않습니다** (에러 없이 무동작).
-> 폴더 단위로 넘겨야 하는 이유는 단순 편의가 아니라 정확성 문제입니다 — `info.xml`/`kavita.yaml` 같은 시리즈 메타데이터 파일은 폴더 전체 목록을 봐야 인식되므로, 파일 하나만 좁혀서 넘기면 메타데이터 병합 로직이 그 폴더의 메타파일을 보지 못해 누락됩니다.
+> ℹ️ **스캔 단위는 폴더입니다.** `작가A/시리즈B/03권.zip` 같은 파일 경로를 넘기면 그 파일이 있는 폴더(`작가A/시리즈B`)를 스캔합니다.
+> 폴더 단위로 스캔하는 이유는 정확성입니다 — `info.xml`/`kavita.yaml` 같은 시리즈 메타데이터 파일은 폴더 전체 목록을 봐야 인식되므로, 파일 하나만 보면 메타데이터가 누락됩니다.
 > 시리즈 폴더 전체가 아니라 볼륨 1권만 바뀐 경우에도, 상위 폴더(해당 볼륨이 들어있는 디렉토리) 단위로 호출하십시오. 같은 폴더의 기존 파일들은 `mtime`/`size` 비교로 자동 스킵되므로 재스캔 비용은 크지 않습니다.
 
 * **동작 방식**:
@@ -1296,11 +1408,12 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ### `[POST]` `/api/media/libraries/scan-all`
 * **설명**: 등록된 전체 카테고리 서재에 대해 일괄 스캔을 백그라운드 큐에 스케줄링합니다.
 * **권한**: `@admin_required`
+* **요청 파라미터** (form): `type`(선택, 기본값 `general`), `force`(선택, `true` / `1`), `group_id`(선택, 그 가상 그룹의 카테고리만)
 
 ---
 
 ### `[GET]` `/api/media/system/queue`
-* **설명**: 관리자 큐 화면에서 실행 중 작업 1건과 대기 작업 목록을 조회합니다. 완료 작업 목록과 숫자 진행률은 반환하지 않습니다.
+* **설명**: 관리자 큐 화면에서 실행 중 작업 1건과 대기 작업 목록을 조회합니다. 최근 끝난 개별 도서 스캔은 `recent_book_scans`에 나오고, 숫자 진행률은 없습니다.
 * **권한**: `@admin_required`
 * **응답 구조**:
   ```json
@@ -1316,7 +1429,8 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
         "stage": null,
         "library_name": "판타지 소설 (general)"
       },
-      "pending": []
+      "pending": [],
+      "recent_book_scans": []
     }
   }
   ```
@@ -1330,14 +1444,14 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ---
 
 ### `[POST]` `/api/media/system/queue/cancel`
-* **설명**: 대기 중인 특정 작업 1건을 취소합니다. 실행 중 작업에는 적용되지 않습니다.
+* **설명**: 특정 작업 1건을 취소합니다. 대기 중이면 바로 빼고, 실행 중이면 중지를 요청합니다(워커가 확인한 시점에 멈춤).
 * **권한**: `@admin_required`
 * **쿼리 또는 Form 파라미터**:
   * `task_id` (string, 필수): 취소할 작업의 `key` 값. 이름은 `task_id`지만 숫자 DB ID가 아니라 `library_scan_general_12` 같은 `task_key`를 전달합니다.
 * **응답 코드**:
-  * `200`: 취소 성공
+  * `200`: 대기 작업 취소 완료 또는 실행 중 작업에 중지 요청 완료 (`message`로 구분)
   * `400`: `task_id` 누락
-  * `404`: 해당 대기 작업을 찾지 못함
+  * `404`: 해당 작업을 찾지 못함
 
 ---
 
@@ -1374,7 +1488,7 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 * **권한**: `@admin_required` · **요청 본문**: `{"group_key": "..."}`
 
 ### `[POST]` `/api/problems/card/confirm-trash`
-* **설명**: `mass_missing` 카드에서 지금도 파일이 없는 도서만 휴지통으로 옮긴다. 카테고리 루트에 접근할 수 없으면 409로 거절한다.
+* **설명**: `mass_missing` 카드에서 지금도 파일이 없거나 카테고리 경로 밖으로 빠진 도서만 휴지통으로 옮긴다. 카테고리 루트에 접근할 수 없으면 409로 거절한다.
 * **권한**: `@admin_required` · **요청 본문**: `{"group_key": "mass_missing|general|80"}`
 
 ### `[POST]` `/api/problems/card/resolve`
@@ -1428,18 +1542,24 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ## 📖 11. 뷰어 스트리밍 & 보조 API (`stream` / `library`)
 
 ### `[GET]` `/api/media/txt`
-* **설명**: TXT 소설 파일의 특정 청크/인덱스 텍스트를 JSON으로 스트리밍 서빙합니다.
-* **쿼리 파라미터**: `id` (book_id), `chunk` (chunk_index), `type` (general/adult)
+* **설명**: TXT 도서의 본문 전체를 UTF-8 일반 텍스트(`text/plain; charset=utf-8`)로 반환합니다. JSON이 아니며 나눠 받는 파라미터는 없습니다.
+* **쿼리 파라미터**: `book_id` (integer, 필수), `db_type` (string, 선택, 기본값: `general`)
 
 ---
 
 ### `[GET]` `/api/media/epub/meta`, `/api/media/epub/chapter`, `/api/media/epub-image`
 * **설명**: EPUB 전자책의 목차(TOC)/CFI 메타, 개별 장(Chapter) HTML 및 내장 이미지를 부분 서빙합니다.
+* **쿼리 파라미터**: 공통 `book_id`(필수), `db_type`(선택, 기본값 `general`)
+  * `epub/meta` → `{title, total_chapters, toc, spine_itemrefs}`
+  * `epub/chapter`: `chapter_idx`(0부터, 기본 `0`) → `{chapter_idx, title, content, total_chapters}`
+  * `epub-image`: `path`(필수, 챕터 본문의 이미지 주소에 들어 있는 값) → 이미지
+* **여러 챕터**: `[GET]` `/api/media/epub/chapters?chapter_idx=3,4,5`는 최대 40개를 한 번에 반환합니다(`{success, chapters}`).
 
 ---
 
 ### `[GET]` `/api/media/pdf`
-* **설명**: PDF 도서의 바이너리 문서 스트림 또는 렌더링용 바이트 버퍼를 서빙합니다.
+* **설명**: PDF 도서의 바이너리 문서 스트림 또는 렌더링용 바이트 버퍼를 서빙합니다. `Range` 요청(206)을 지원합니다.
+* **쿼리 파라미터**: `book_id` (필수), `db_type` (선택, 기본값: `general`)
 
 ---
 
@@ -1450,7 +1570,15 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 
 ### `[POST]` `/api/media/unread`
 * **설명**: 해당 도서의 독서 진척도(`user_progress`) 및 읽기 기록을 '안읽음' 상태로 초기화합니다.
-* **요청 파라미터**: `book_id` (integer), `db_type` (string)
+* **요청 본문 (JSON)**: `{"db_type": "general", "book_id": 105, "scope": "book"}`
+  * `book_id`는 필수입니다. `scope`가 `series`이면 `series_name`과 `library_id`도 필요하고, 그 시리즈 전체를 초기화합니다.
+* **응답**: `{"success": true, "affected_count": 1, "scope": "book"}`
+
+### `[POST]` `/api/media/read`
+* **설명**: 읽음(완독)으로 표시합니다. 본문과 응답은 `unread`와 같습니다. 영상 강좌는 지원하지 않습니다(400).
+
+### `[POST]` `/api/media/series/complete`
+* **설명**: 고른 도서를 한 번에 완독 처리합니다. 본문 `{"db_type": "general", "book_ids": [1, 2]}`, 오디오북은 `{"db_type": "audiobook", "audiobook_id": 7, "track_ids": []}`. 응답 `{success, updated_count}`.
 
 ---
 
@@ -1537,12 +1665,129 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 ---
 
 ### 그 외 컬렉션 관리 엔드포인트
-목록/상세 조회 외에 컬렉션 자체를 관리하는 엔드포인트도 같은 블루프린트에 이미 구현되어 있습니다 (동일하게 세션 로그인 필요):
+목록/상세 조회 외에 컬렉션 자체를 관리하는 엔드포인트도 같은 블루프린트에 이미 구현되어 있습니다 (동일하게 세션 로그인 필요). 생성·수정·삭제와 항목 API도 DB 스코프를 `db_type` 쿼리로 받습니다:
 * `POST /api/v1/collections`: 컬렉션 생성 (`name`, `description`, `color`)
 * `PUT /api/v1/collections/<int:collection_id>`: 컬렉션 이름/설명/색상 수정
 * `DELETE /api/v1/collections/<int:collection_id>`: 컬렉션 삭제 (담긴 아이템도 함께 삭제)
-* `POST /api/v1/collections/<int:collection_id>/items`: 아이템 추가 (`book_id` / `series_name` / `audiobook_id` / `video_id` 중 하나)
+* `POST /api/v1/collections/<int:collection_id>/items`: 아이템 추가 (`book_id` / `series_name` / `audiobook_id` / `video_id` 중 하나). 응답 `{success, item_id}`
+* `POST /api/v1/collections/<int:collection_id>/items/by-author`: 작가의 모든 작품 추가 (`author_key`). 응답 `{success, added_count, skipped_count}`
 * `DELETE /api/v1/collections/<int:collection_id>/items/<int:item_id>`: 아이템 제거
 
+---
 
+## 🔎 13. 그 밖의 앱·플러그인용 API
 
+별도 표시가 없으면 로그인만 필요하고, `type`(기본값 `general`)으로 DB를 고릅니다.
+
+### 목록과 탐색
+| 메서드 · 경로 | 파라미터 | 응답과 설명 |
+| :--- | :--- | :--- |
+| `GET /api/media/search/overlay` | `q`, `library_id` | `{series, episode, topic}`. 같은 검색어를 시리즈명·별칭 / 회차 제목 / 장르·태그로 나눠 각각 최대 30건 |
+| `GET /api/media/list/jump` | `char`(필수, 초성·영문 대문자·`#`), `limit`, `sort`와 `/list`의 필터 | `{found, index, page, offset_in_page, total}`. 그 글자로 시작하는 첫 항목 위치. `limit`은 목록을 부를 때와 같은 값을 줍니다 |
+| `GET /api/media/list-totals` | `library_id`, `search`, `genres`, `tags`, `filter_mode`, `read_filter` | `{total_series_count, total_book_count}` |
+| `GET /api/media/all-list` | `library_id` | `{series}`. 페이지를 나누지 않으므로 큰 카테고리에서는 `/list`를 쓰십시오 |
+| `GET /api/media/genres`, `/api/media/tags` | `library_id` | `{genres}`, `{tags}` |
+| `GET /api/media/history` | - | `{books}`. 최근 읽은 도서(기본 30건, 설정 `RECENT_BOOKS_LIMIT`으로 1~100) |
+| `GET /api/media/recently-added` | - | `{books}`. 신규 추가 도서 |
+
+### 도서 한 권
+| 메서드 · 경로 | 파라미터 | 응답과 설명 |
+| :--- | :--- | :--- |
+| `GET /api/media/books/<book_id>/reader-info` | - | `{book: {id, title, series_name, series_alias, file_format, total_pages, pages_read, …}}`. 책 번호만으로 `openReader()`를 부를 때 씁니다 |
+| `GET /api/media/books/<book_id>/info` | - | `{total_pages, cover_image}` |
+| `GET /api/media/next-book` | `book_id`(필수) | `{next_book}`. 같은 폴더의 다음 권. 없으면 `null` |
+| `GET /api/media/books/<book_id>/download` | - | EPUB·PDF·TXT 원본 파일. 그 밖의 형식은 400, 다운로드 권한이 없거나 열람 등급을 넘으면 403 |
+| `GET /api/media/books/<book_id>/epaper` | - | 내 설정의 "웹 받기 기기"에 맞춘 EPUB(일반 도서관만). 기기 미설정 409, 변환 중 503(`Retry-After`), 변환 불가 422. 자세한 내용은 [device-api.md](./device-api.md) |
+| `POST/PATCH /api/media/author/favorite` | form `author_key`(필수), `is_favorite` | 그 작가의 모든 작품을 즐겨찾기 등록/해제 |
+
+### `[GET]` `/api/media/progress-state`
+* **설명**: 저장된 읽기 위치를 반환합니다. 다른 기기에서 이어 읽을 때 씁니다.
+* **쿼리 파라미터**: `book_id`(필수), `db_type`(선택, 기본값 `general`)
+* **응답**: `{"success": true, "state": {"total_pages": 100, "pages_read": 42, "last_read_at": "...", "epub_session": {"cfi", "href", "index", "percent", "fingerprint", "updatedAt"}}}`. EPUB의 `pages_read`는 퍼센트(0~100)입니다.
+
+### 책갈피와 주석
+로그인한 사용자 본인의 것만 다룹니다.
+* `GET /api/v1/books/<book_id>/bookmarks` → `{bookmarks}`
+* `POST /api/v1/books/<book_id>/bookmarks` — 본문 `{format, chapter_idx, percent, label}` → `{bookmark_id}`
+* `DELETE /api/v1/bookmarks/<bookmark_id>`
+* `GET /api/v1/books/<book_id>/annotations` → `{annotations}`
+* `POST /api/v1/books/<book_id>/annotations` — 본문 `{format, chapter_idx, start_offset, end_offset, quote, prefix, suffix, color, note}` → `{annotation_id}`
+* `PUT /api/v1/annotations/<annotation_id>` — 본문 `{color, note}` / `DELETE` 같은 경로
+
+### 오디오북과 음악
+목록과 상세는 `/api/media/list?type=audiobook`, `/api/media/detail?type=audiobook`을 씁니다. `aid`는 오디오북 ID, `tid`는 트랙 ID입니다.
+* `GET /api/media/audiobooks/<aid>/tracks/<tid>/stream` — 오디오. `Range` 지원, 일부 형식은 변환해서 보냅니다
+* `GET /api/media/audiobooks/<aid>/tracks/<tid>/transcode-status` → `{needs_transcode}`
+* `GET /api/media/audiobooks/<aid>/cover`, `/tracks/<tid>/cover` — 표지. 곡 표지가 없으면 앨범 표지
+* `GET /api/media/audiobooks/<aid>/tracks/<tid>/lyrics` → `{source, synced, lines: [{t, text}]}`
+* `GET /api/media/audiobooks/<aid>/progress` → `{progress}`
+* `POST` 같은 경로 — 본문 `{current_track_id, current_time, playback_rate, is_completed}` → `{track_id, track_progress_pct, track_is_completed, completed_track_count}`
+
+### 영상 강좌
+* `GET /api/media/videos?library_id=<id>`(필수) → `{videos: [{id, title, poster, total_episodes, total_duration, is_favorite}]}`
+* `GET /api/media/videos/<vid>` → `{meta, episodes}`
+* `GET /api/media/videos/<vid>/cover`
+* `GET /api/media/videos/<vid>/episodes/<eid>/stream` — 영상. 브라우저에 따라 변환본이나 HLS로 응답할 수 있습니다
+* `GET /api/media/videos/<vid>/episodes/<eid>/subtitle` — SMI·SRT 자막을 WebVTT로 변환
+* `GET` / `POST /api/media/videos/<vid>/progress` — 본문 `{current_episode_id, current_time, playback_rate, is_completed}` → `{episode_id, episode_progress_pct, episode_is_completed}`
+
+### 듣기(TTS)
+DB 스코프 이름은 `db_type`입니다.
+* `GET /listen?book_id=<id>&db_type=general` — 듣기 화면
+* `GET /api/media/tts/position?book_id=<id>` → `{state, server_now_ms}` / `POST` 같은 경로 → `{updated_ms}`
+* `POST /api/media/tts/pregen` — 서버에서 음성 미리 만들기. 기능이 꺼져 있으면 403, 대기 한도를 넘으면 429
+* `GET /api/media/tts/pregen/status?book_id=<id>` → `{enabled, job}`
+* `DELETE /api/media/tts/pregen/<job_id>?db_type=general` — 취소 → `{cancelled}`
+
+### 플러그인 화면
+| 메서드 · 경로 | 파라미터 | 응답과 설명 |
+| :--- | :--- | :--- |
+| `GET /api/media/dashboard/widgets` | `type` | `{widgets: [{id, name, title, subtitle, provider, icon, limit, all_desk_tab}]}`. 켜져 있는 대시보드 위젯 |
+| `GET /api/media/home-layout` | `type` | 사용자가 정한 홈 화면 위젯 배치. 배치 모드가 꺼져 있으면 위젯 목록 없이 `mode`만 |
+| `GET /api/media/plugins/<plugin_id>/detail-ui` | - | `{plugin_id, bundle}`. `detail_view`를 선언한 플러그인의 상세 화면 번들 |
+| `GET /api/media/rating-widget` | `series_name`, `library_id`, `book_id`, `author`, `isbn` | 별점 플러그인의 응답. 켜진 별점 플러그인이 없으면 404 |
+| `POST /api/media/rating-widget/submit` | JSON: 위 항목 + `rating`(0.5~5, 0.5 단위로 반올림) | 별점 제출 |
+| `POST /api/media/plugins/update-eligibility` | JSON `current_version`, `github_version` | `{can_update, reason}` |
+| `GET /callback` | `code`, `state`(`<plugin_id>:<nonce>`), `error` | 외부 서비스 OAuth 콜백(관리자). 플러그인의 `handle_oauth_callback()`에 넘깁니다. nonce 검증은 플러그인 책임입니다 |
+
+### 상태 확인
+* `GET /health` → `{status, service}`. 인증이 없어 헬스체크에 씁니다.
+* `GET /api/media/about` → `{version, github_version, update, github_url}`
+* `GET /api/i18n/languages` → `{languages}`. 인증이 없습니다.
+
+---
+
+## 🛠️ 14. 그 밖의 관리자 API
+
+모두 관리자 전용이며 아니면 403입니다.
+
+| 메서드 · 경로 | 파라미터 | 설명 |
+| :--- | :--- | :--- |
+| `GET /api/admin/users` | - | 사용자 목록 `{users}` |
+| `POST /api/admin/users` | JSON `username`, `password`(4자 이상), `role`(기본 `user`), `has_adult_access`, `has_audiobook_access`, `has_video_access`, `has_download_access` | 사용자 추가. **`has_*`를 빼면 모두 허용입니다**(성인 포함). 이름 중복은 409 |
+| `DELETE /api/admin/users/<id>` | - | 사용자 삭제. 자기 자신과 마지막 관리자는 400 |
+| `PUT /api/admin/users/<id>/password` | JSON `new_password`, `current_password`(대상이 관리자일 때 필수) | 비밀번호 재설정. 일반 사용자는 다음 로그인 때 변경해야 합니다 |
+| `POST /api/media/libraries/<id>/schedule` | form `type`, `cron_schedule`, `vfs_refresh_before_scan`, `rclone_rc_url` | 자동 스캔 주기 저장 |
+| `POST /api/media/libraries/<id>/schedule-enabled` | form `type`, `enabled` | 주기는 두고 자동 실행만 켜고 끔 |
+| `POST /api/media/libraries/<id>/lazy-scan` | form `type`(영상 제외) | 표지·쪽수 등이 빠진 도서만 보완 |
+| `POST /api/media/books/lazy-scan` | JSON `type`과 `book_ids`(최대 500) 또는 `series_name` + `library_id` | 고른 도서만 보완. 이미 실행·대기 중이면 409 |
+| `POST /api/media/books/<id>/scan` | form `type` | 도서 한 권 즉시 재스캔 `{message, cover_image}` |
+| `GET /api/media/scan-history` | - | 최근 스캔 이력 최대 20건 `{history}` |
+| `GET /api/media/libraries/<id>/reports` | `type` | 스캔 오류 보고서 목록 |
+| `GET /api/media/libraries/reports/view` | `file` | 보고서 내용 |
+| `GET /api/media/card-info` | `type`, `book_id` 또는 `series_name` + `library_id` | `{title, physical_path, book_count, total_size, formats, added_at}` |
+| `GET /api/media/books/search-metadata` | `type`, `query`, `source`(플러그인 ID) | 메타데이터 후보 검색 `{results}` |
+| `GET /api/media/metadata/plugins` | - | 검색에 쓸 수 있는 메타데이터 플러그인 |
+| `GET /api/media/metadata/plugins/samples` | - | 샘플 플러그인 목록 `{samples}` |
+| `POST /api/media/metadata/plugins/install-from-sample` | JSON `plugin_id` | 샘플 설치 |
+| `POST /api/media/metadata/plugins/sample-update` | JSON `plugin_id` | 설치된 플러그인을 샘플 판으로 갱신 |
+| `GET /api/media/update-check` | - | `{current, latest, can_update}` |
+| `GET /api/system/db-pool-status` | - | DB 연결 풀 상태 `{pools}` |
+
+---
+
+## 15. 문서에 넣지 않은 내부용 엔드포인트
+
+아래는 BookOasis 화면이 스스로 쓰는 것이라 예고 없이 바뀌거나 없어질 수 있습니다. 외부 앱과 플러그인은 쓰지 마십시오.
+
+`/experimental/*`, `/api/gdrive-copy/*`, `/api/gdrive-view-copy/*`, `/api/category/test-gdrive-links`, `/api/admin/series-table*`, `/api/media/browse-paths`, `/api/media/settings*`, `/api/dashboard/*`, `/api/media/cache/stats`, `/api/media/fonts`, `/api/media/preload-next-book`, `/api/media/meta/recommend`, `/api/media/books/<book_id>/cover-align`, `/api/media/videos/check-vaapi`, `/api/media/videos/<vid>/episodes/<eid>/hls-segment/*`, `/api/media/tts/audio/*`, `/api/media/tts/pregen/admin-status`, `/tts/*`, `/covers/fallback`, 화면 주소 `/`, `/media-library`, `/tv`, `/logout`

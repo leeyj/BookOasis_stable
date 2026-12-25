@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from repositories.book_scan_repository import BookScanRepository
+from services.gdrive_scan_fetch_service import GdriveBlockedError, GdriveFetchError
 from utils.redis_helper import redis_delete_pattern
 from tools.scanner import (
     merge_local_metadata,
@@ -184,120 +185,142 @@ class BookScanService:
             file_format = book['file_format']
             print(f"[BookScanService] Matched target book: Title='{book['title']}', Path='{file_path}'")
             
-            # gdrive:// 가상 경로(마운트가 아닌 순수 등록 링크)는 os.path.exists로 확인할 수 없으므로,
-            # 실제 바이트를 로컬 디스크 캐시로 받아온 뒤 그 로컬 경로를 이후 처리에 그대로 사용한다.
-            # parent_dir(시리즈명 유도용)은 원본 가상 경로를 그대로 쓴다 — merge_local_metadata는
-            # 존재하지 않는 폴더에도 안전하게(빈 메타데이터로) 동작한다.
-            original_file_path = file_path  # 시리즈명 등 "폴더 구조" 유도용 — gdrive면 아래에서 file_path만 로컬 캐시로 치환됨
             is_imgdir = (file_format == 'imgdir') or file_path.lower().endswith('.imgdir')
+            from utils.drive_helper import is_gdrive_url, split_gdrive_file_id
+            is_gdrive = is_gdrive_url(file_path)
+            filename = os.path.basename(split_gdrive_file_id(file_path)[0] if is_gdrive else file_path)
 
-            from utils.drive_helper import is_gdrive_url
-            if is_gdrive_url(file_path):
-                from utils.drive_helper import resolve_gdrive_local_path
-                resolved = resolve_gdrive_local_path(file_path)
-                if resolved == file_path:
-                    print(f"[BookScanService ERROR] Failed to download remote gdrive file: {file_path}")
-                    return False, "원격(Google Drive) 파일을 받아오지 못했습니다.", None
-                file_path = resolved
-            else:
+            if not is_gdrive:
                 # 가상 책(imgdir)인 경우 __folder__.imgdir 파일은 존재하지 않으므로 부모 폴더가 존재하는지 검증합니다.
                 check_path = os.path.dirname(file_path) if is_imgdir else file_path
-
                 if not os.path.exists(check_path):
                     print(f"[BookScanService ERROR] File/folder does not exist at path: {check_path}")
                     return False, f"서버에 물리 파일/디렉토리가 존재하지 않습니다: {check_path}", None
 
             # PDF는 파서가 세그폴트/OOM을 일으킬 수 있어 API/큐 워커 안에서 직접 열지 않고, 격리된
             # lazy_scanner 프로세스가 끝날 때까지 기다린 실제 결과를 반환한다.
-            filename = os.path.basename(file_path)
-            if (file_format or '').lower() == 'pdf' or file_path.lower().endswith('.pdf'):
+            if (file_format or '').lower() == 'pdf' or filename.lower().endswith('.pdf'):
                 scan_ok, scan_message, scan_outcomes = BookScanService.scan_document_books(db_type, [book_id])
                 return scan_ok, f"'{filename}' {scan_message}", scan_outcomes.get(int(book_id))
 
-            # 부모 폴더 경로
-            parent_dir = os.path.dirname(file_path)
-            print(f"[BookScanService] Searching parent folder: '{parent_dir}'")
-            
-            # 2. 로컬 메타데이터 파일 탐색
-            merged_meta = merge_local_metadata(parent_dir)
-            # cover_b64_map은 파일별 Base64 커버 원본을 통째로 담고 있어 그대로 출력하면
-            # 로그 파일 용량을 불필요하게 낭비하므로, 개수만 요약해서 남긴다.
-            meta_summary = {k: (f"<{len(v)} items>" if k == 'cover_b64_map' else v) for k, v in merged_meta.items()}
-            print(f"[BookScanService] Parsed local metadata: {meta_summary}")
-            
-            # 3. 커버 이미지 결정 (Force 재추출 강제 지정)
-            cover_image = None
-            filename = os.path.basename(file_path)
-            if filename in merged_meta['cover_b64_map']:
-                print(f"[BookScanService] Found a YAML cover_b64_map match, extracting Base64")
-                cover_image = extract_cover_from_b64(filename, merged_meta['cover_b64_map'][filename], force=True, library_id=library_id)
-            if not cover_image:
-                print(f"[BookScanService] Trying get_series_cover_fallback (Force=True)")
-                cover_image = get_series_cover_fallback(series_name, parent_dir, force=True, filename=filename, library_id=library_id)
-                
-            print(f"[BookScanService] Final mapped cover image name: {cover_image}")
-            
-            # 4. 오프셋 재수집 (ZIP/CBZ인 경우)
-            offsets_data = []
-            if file_format in ('zip', 'cbz'):
-                print(f"[BookScanService] Regenerating ZIP/CBZ offsets...")
-                offsets_data = collect_zip_offsets_data(file_path)
-                
-            # 5. DB 업데이트 실행
-            print(f"[BookScanService] Building DB update transaction query")
-            
-            # 시리즈명은 (gdrive 로컬 캐시 경로가 아니라) 원본 가상/실제 경로의 폴더 구조에서 유도한다.
-            series_parent_dir = os.path.dirname(original_file_path)
-            if is_imgdir:
-                series_folder = os.path.basename(os.path.dirname(series_parent_dir.rstrip('/\\')))
-            else:
-                series_folder = os.path.basename(series_parent_dir.rstrip('/\\'))
-            real_series_name = series_folder or ""
+            if is_gdrive:
+                # 링크 책은 os.path로 볼 수 없으므로 실제 파일을 잠시 받아 읽고, 끝나면 지운다.
+                from services.gdrive_scan_fetch_service import fetched_for_scan
+                with fetched_for_scan(db_type, book_id, file_path, library_id) as local_path:
+                    return BookScanService._scan_book_file(db_type, book, filename, is_imgdir, local_path)
+            return BookScanService._scan_book_file(db_type, book, filename, is_imgdir, file_path)
 
-            if real_series_name:
-                import re
-                real_series_name = re.sub(r'^\[(?:단행|연재|소설|만화|웹툰|일반)\]\s*', '', real_series_name).strip()
-
-            BookScanRepository.update_book_scanned_metadata(
-                db_type,
-                book_id,
-                real_series_name,
-                cover_image,
-                merged_meta
-            )
-
-            # 사용자가 직접 요청한 즉시 스캔에서만 파일 내장 메타데이터(CBZ의 ComicInfo.xml, EPUB의 OPF)로
-            # DB의 "빈 칸"을 채운다. 폴더 사이드카(위)와 이미 있는 값이 우선이라 덮어쓰지 않으며, 일반/예약
-            # 스캔은 이 경로를 쓰지 않는다(이미 스캔된 파일을 원격 마운트에서 대량으로 다시 열지 않기 위해).
-            embedded_filled = []
-            try:
-                from tools.scanner.embedded_metadata import read_embedded_metadata
-                embedded_metadata = read_embedded_metadata(file_path, file_format)
-                if embedded_metadata:
-                    embedded_filled = BookScanRepository.fill_empty_book_metadata(
-                        db_type, book_id, embedded_metadata
-                    )
-                    if embedded_filled:
-                        print(f"[BookScanService] Filled empty fields from embedded file metadata: {', '.join(embedded_filled)}")
-            except Exception as embedded_error:
-                print(f"[BookScanService WARNING] Failed to apply embedded file metadata (ignored): {embedded_error}")
-            
-            if offsets_data:
-                count = BookScanRepository.sync_book_offsets_transaction(db_type, book_id, offsets_data)
-                print(f"[BookScanService] Synced {count} offset rows to DB")
-
-            # 대시보드 "신규 추가 도서"/최근기록 레디스 캐시가 갱신 전(빈 커버) 상태로
-            # 굳어버리지 않도록, DB 반영 직후 관련 캐시를 함께 소거한다.
-            try:
-                redis_delete_pattern(f"cache:recent_added*:{db_type}:*")
-                redis_delete_pattern(f"cache:history*:{db_type}:*")
-            except Exception as cache_err:
-                print(f"[BookScanService WARNING] Failed to clear Redis cache: {cache_err}")
-
-            print(f"[BookScanService SUCCESS] Single rescan of '{filename}' complete.")
-            filled_note = f" (파일 내장 메타 {len(embedded_filled)}개 채움)" if embedded_filled else ""
-            return True, f"'{filename}' 도서 스캔 및 메타데이터 동기화 완료!{filled_note}", cover_image
-            
+        except GdriveBlockedError:
+            # 선택 도서 스캔이 연속 거부를 세어 멈출 수 있게 그대로 올린다.
+            raise
+        except GdriveFetchError as e:
+            print(f"[BookScanService ERROR] Failed to download remote gdrive file: book_id={book_id}")
+            return False, str(e), None
         except Exception as e:
             print(f"[BookScanService ERROR] Exception during processing: {str(e)}")
             return False, f"도서 스캔 실패: {str(e)}", None
+
+    @staticmethod
+    def _scan_book_file(db_type, book, filename, is_imgdir, file_path):
+        """열 수 있는 로컬 경로(file_path)로 표지·메타데이터·오프셋을 다시 읽어 저장한다.
+
+        file_path는 보통 책의 실제 경로이고, gdrive 링크 책이면 잠시 받은 사본(이미지 폴더 책은 폴더)이다.
+        시리즈명과 표지 파일 이름은 항상 DB에 저장된 원래 경로(book['file_path']) 기준으로 정한다."""
+        book_id = book['id']
+        library_id = book['library_id']
+        series_name = book['series_name']
+        file_format = book['file_format']
+        original_file_path = book['file_path']
+        is_gdrive_copy = file_path != original_file_path
+
+        # 부모 폴더 경로
+        parent_dir = file_path if (is_gdrive_copy and is_imgdir) else os.path.dirname(file_path)
+        print(f"[BookScanService] Searching parent folder: '{parent_dir}'")
+        
+        # 2. 로컬 메타데이터 파일 탐색
+        merged_meta = merge_local_metadata(parent_dir)
+        # cover_b64_map은 파일별 Base64 커버 원본을 통째로 담고 있어 그대로 출력하면
+        # 로그 파일 용량을 불필요하게 낭비하므로, 개수만 요약해서 남긴다.
+        meta_summary = {k: (f"<{len(v)} items>" if k == 'cover_b64_map' else v) for k, v in merged_meta.items()}
+        print(f"[BookScanService] Parsed local metadata: {meta_summary}")
+        
+        # 3. 커버 이미지 결정 (Force 재추출 강제 지정)
+        cover_image = None
+        if filename in merged_meta['cover_b64_map']:
+            print(f"[BookScanService] Found a YAML cover_b64_map match, extracting Base64")
+            cover_image = extract_cover_from_b64(filename, merged_meta['cover_b64_map'][filename], force=True, library_id=library_id)
+        if not cover_image:
+            print(f"[BookScanService] Trying get_series_cover_fallback (Force=True)")
+            if is_gdrive_copy and is_imgdir:
+                from tools.scanner.cover import get_imgdir_cover
+                cover_image = get_imgdir_cover(parent_dir, original_file_path, force=True, library_id=library_id)
+            elif is_gdrive_copy:
+                # 받은 사본의 임시 경로가 아니라 원래 경로로 표지 이름을 만들어야 일반 스캔·뷰어와 같은 파일이 된다.
+                cover_image = get_series_cover_fallback(
+                    series_name, parent_dir, force=True, filename=os.path.basename(file_path),
+                    file_path=original_file_path, library_id=library_id)
+            else:
+                cover_image = get_series_cover_fallback(series_name, parent_dir, force=True, filename=filename, library_id=library_id)
+            
+        print(f"[BookScanService] Final mapped cover image name: {cover_image}")
+        
+        # 4. 오프셋 재수집 (ZIP/CBZ인 경우)
+        offsets_data = []
+        if file_format in ('zip', 'cbz'):
+            print(f"[BookScanService] Regenerating ZIP/CBZ offsets...")
+            offsets_data = collect_zip_offsets_data(file_path)
+            
+        # 5. DB 업데이트 실행
+        print(f"[BookScanService] Building DB update transaction query")
+        
+        # 시리즈명은 (gdrive 로컬 캐시 경로가 아니라) 원본 가상/실제 경로의 폴더 구조에서 유도한다.
+        series_parent_dir = os.path.dirname(original_file_path)
+        if is_imgdir:
+            series_folder = os.path.basename(os.path.dirname(series_parent_dir.rstrip('/\\')))
+        else:
+            series_folder = os.path.basename(series_parent_dir.rstrip('/\\'))
+        real_series_name = series_folder or ""
+
+        if real_series_name:
+            import re
+            real_series_name = re.sub(r'^\[(?:단행|연재|소설|만화|웹툰|일반)\]\s*', '', real_series_name).strip()
+
+        BookScanRepository.update_book_scanned_metadata(
+            db_type,
+            book_id,
+            real_series_name,
+            cover_image,
+            merged_meta
+        )
+
+        # 사용자가 직접 요청한 즉시 스캔에서만 파일 내장 메타데이터(CBZ의 ComicInfo.xml, EPUB의 OPF)로
+        # DB의 "빈 칸"을 채운다. 폴더 사이드카(위)와 이미 있는 값이 우선이라 덮어쓰지 않으며, 일반/예약
+        # 스캔은 이 경로를 쓰지 않는다(이미 스캔된 파일을 원격 마운트에서 대량으로 다시 열지 않기 위해).
+        embedded_filled = []
+        try:
+            from tools.scanner.embedded_metadata import read_embedded_metadata
+            embedded_metadata = read_embedded_metadata(file_path, file_format)
+            if embedded_metadata:
+                embedded_filled = BookScanRepository.fill_empty_book_metadata(
+                    db_type, book_id, embedded_metadata
+                )
+                if embedded_filled:
+                    print(f"[BookScanService] Filled empty fields from embedded file metadata: {', '.join(embedded_filled)}")
+        except Exception as embedded_error:
+            print(f"[BookScanService WARNING] Failed to apply embedded file metadata (ignored): {embedded_error}")
+        
+        if offsets_data:
+            count = BookScanRepository.sync_book_offsets_transaction(db_type, book_id, offsets_data)
+            print(f"[BookScanService] Synced {count} offset rows to DB")
+
+        # 대시보드 "신규 추가 도서"/최근기록 레디스 캐시가 갱신 전(빈 커버) 상태로
+        # 굳어버리지 않도록, DB 반영 직후 관련 캐시를 함께 소거한다.
+        try:
+            redis_delete_pattern(f"cache:recent_added*:{db_type}:*")
+            redis_delete_pattern(f"cache:history*:{db_type}:*")
+        except Exception as cache_err:
+            print(f"[BookScanService WARNING] Failed to clear Redis cache: {cache_err}")
+
+        print(f"[BookScanService SUCCESS] Single rescan of '{filename}' complete.")
+        filled_note = f" (파일 내장 메타 {len(embedded_filled)}개 채움)" if embedded_filled else ""
+        return True, f"'{filename}' 도서 스캔 및 메타데이터 동기화 완료!{filled_note}", cover_image

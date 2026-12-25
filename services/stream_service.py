@@ -25,7 +25,11 @@ class StreamService:
 
     @staticmethod
     def extract_page(file_path: str, page_idx: int, db_type: str = 'general', book_id=None):
-        return StreamPageService.extract_page(file_path, page_idx, db_type=db_type, book_id=book_id)
+        result = StreamPageService.extract_page(file_path, page_idx, db_type=db_type, book_id=book_id)
+        if result is None and book_id is not None:
+            from utils.page_failure_log import log_page_failure
+            log_page_failure(db_type, book_id, page_idx, file_path)
+        return result
 
     @staticmethod
     def record_progress(db_type: str, book_id, page_idx: int, total_pages: int, user_id=1,

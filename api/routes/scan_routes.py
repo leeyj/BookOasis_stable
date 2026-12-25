@@ -10,6 +10,7 @@ from api.auth import admin_required
 from utils.i18n import _t
 import database
 from services.batch_book_scan_targets import resolve_batch_book_scan_targets
+from services.gdrive_scan_fetch_service import GdriveBlockedError
 
 scan_bp = Blueprint('scan', __name__)
 LAZY_SCAN_DB_TYPES = {'general', 'adult', 'audiobook'}
@@ -142,6 +143,8 @@ def scan_single_book_api(book_id):
             return jsonify({'success': True, 'message': message, 'cover_image': cover_image})
         else:
             return jsonify({'success': False, 'error': message}), 400
+    except GdriveBlockedError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     except Exception as e:
         return error_response(e)
 

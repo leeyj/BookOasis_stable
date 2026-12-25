@@ -187,7 +187,7 @@ kosync 위치(xpointer, 예: `/body/DocFragment[12]/body/div/p[34]/text().5`)를
 
 ### 5.5 목차와 OPF
 
-- ncx가 없으면 만든다. 기존 nav가 있으면 nav에서, 없으면 각 문서의 첫 제목(h1~h3, title)에서 만든다. EPUB3에 nav가 없으면 nav도 같은 방법으로 만든다. 이미 있는 목차는 그대로 둔다.
+- ncx가 없으면 만든다. 기존 nav가 있으면 nav에서, 없으면 각 문서의 첫 제목(h1~h3, title)에서 만든다. EPUB3에 nav가 없으면 nav도 만든다(ncx가 있으면 ncx에서, 없으면 각 문서의 첫 제목에서). 이미 있는 목차는 그대로 둔다.
 - OPF에 `<meta name="mediaserver:profile" content="<프로필 id>"/>` 가 들어간다(예: `v1`, `gray-hd`). TXT 원본은 늘 `v1`.
 - 식별자(`dc:identifier`)는 원본 값을 그대로 쓴다. EPUB3 원본에 `dcterms:modified` 가 없으면 고정 값 `2000-01-01T00:00:00Z` 를 넣는다.
 - `META-INF/encryption.xml` 에 폰트 난독화가 아닌 암호화가 있거나 `rights.xml` 이 있으면 DRM 책으로 보고 변환하지 않는다(`422`).

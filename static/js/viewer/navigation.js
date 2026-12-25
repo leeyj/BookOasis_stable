@@ -289,6 +289,8 @@ export function isComicAtLastPage() {
 }
 
 export function nextComicPage() {
+  // 총 장수를 모르는 동안에는 마지막 쪽으로 잘못 판단해 다음 권으로 넘어간다
+  if (Renderer.isComicInitializing()) return;
   const scrollMode = localStorage.getItem('viewer_scroll_mode') || 'page';
   if (scrollMode === 'scroll') {
     const wrapper = document.querySelector('.comic-image-wrapper');

@@ -776,7 +776,7 @@ Example response:
 {"success": true, "plugin_id": "security-bookoasis-plugin", "enabled": true}
 ```
 
-- This API can be called without a login session (same public read-only nature as other plugin-bootstrap APIs).
+- This API can be called without a login session. Servers on 3.3.3 or earlier answer 401, so the plugin reads as disabled even when `ADD_PLUGIN` is set correctly. Use 3.3.4 or later (no plugin code change needed).
 - It only returns whether the queried `plugin_id` matches the fixed value — it never exposes the server's configured `ADD_PLUGIN` value itself.
 - This gate is independent of the existing `PLUGIN_ENABLED_{id}` DB toggle (the admin UI's on/off switch). `ADD_PLUGIN` decides whether a plugin's existence is exposed at all, while `PLUGIN_ENABLED_{id}` handles the routine on/off state of a plugin that's already allowed to be exposed.
 
@@ -1278,7 +1278,7 @@ Core-provided API for plugins that need to show an external site inside the app,
 
 > ⚠️ **`window.BookOasisPlugin` is the only official contract for plugins.** Even if other core functions (e.g. internal view-switching helpers) happen to be reachable on the `window` global beyond what's listed below, those are undocumented implementation details that may be renamed, changed, or removed without notice. If you need functionality that isn't on `window.BookOasisPlugin`, please file an issue instead of relying on other globals directly.
 
-**Responsibility**: BookOasis does not provide or recommend any external domain by default. This API only works for domains **the user has explicitly registered** in their own [Settings > External Domains] tab whitelist. Plugins cannot add or bypass this whitelist — registering and using a domain is entirely the user's own responsibility. Note that registering a domain authorizes both GET reads from it and the POST body relay described below (e.g. license requests) — make sure your user-facing guidance reflects that.
+**Responsibility**: BookOasis does not provide or recommend any external domain by default. This API only works for domains **an administrator has registered** in the [Settings > External Domains] tab. The whitelist is shared by the whole server. Plugins cannot add or bypass this whitelist — registering and using a domain is entirely the responsibility of the administrator who registers it. Note that registering a domain authorizes both GET reads from it and the POST body relay described below (e.g. license requests) — make sure your user-facing guidance reflects that.
 
 ### `window.BookOasisPlugin.openWebview(url)`
 
@@ -1288,7 +1288,7 @@ Fetches the URL through a server-side proxy and displays it in an in-app modal (
 window.BookOasisPlugin.openWebview('https://example.com/some-page');
 ```
 
-- If the host isn't in the current user's whitelist, only an error toast is shown and nothing opens. Matching is **exact** — registering `example.com` does NOT cover `www.example.com` (treated as a different host); use a wildcard entry like `*.example.com` to cover subdomains.
+- If the host isn't in the whitelist, only an error toast is shown and nothing opens. Matching is **exact** — registering `example.com` does NOT cover `www.example.com` (treated as a different host); use a wildcard entry like `*.example.com` to cover subdomains.
 - The server performs SSRF defense (blocks private/loopback IPs, re-validates every redirect hop, caps response size at 15MB), so some requests may still be rejected even for whitelisted domains.
 - If the response is HTML, a `<base href="original-site">` tag is auto-injected so relative image/CSS/JS/link URLs resolve against the original site instead of the proxy. This isn't a full asset rewriter (e.g. inline `style="background:url(...)"` isn't handled), so heavy SPA-style sites may still render incorrectly.
 

@@ -443,6 +443,14 @@ def validate_remote_access(remote_name, dest_path):
 # 원천적으로 발생하지 않는다.
 
 
+class RcloneDownloadError(ValueError):
+    """rclone 다운로드 실패. 메시지는 앞부분만 담고, 원인 판정용 전체 stderr는 따로 둔다."""
+
+    def __init__(self, message, stderr=''):
+        super().__init__(message)
+        self.stderr = stderr
+
+
 def _run_rclone(args, timeout=RCLONE_COPY_TIMEOUT, input_bytes=None):
     """rclone CLI를 서브프로세스로 실행하고 (returncode, stdout, stderr) bytes를 반환한다."""
     try:
@@ -503,7 +511,8 @@ def rclone_download_file_by_id(remote_name, file_id, dest_local_path):
     try:
         code, _, stderr = _run_rclone(['backend', 'copyid', f'{remote_name}:', file_id, tmp_dir + os.sep])
         if code != 0:
-            raise ValueError(f'rclone copyid(로컬) 실패: {stderr.decode("utf-8", "replace")[:300]}')
+            detail = stderr.decode("utf-8", "replace")
+            raise RcloneDownloadError(f'rclone copyid(로컬) 실패: {detail[:300]}', detail)
         downloaded = os.listdir(tmp_dir)
         if len(downloaded) != 1:
             raise ValueError(f'rclone copyid(로컬) 결과 파일 수 이상: {downloaded}')
@@ -530,7 +539,8 @@ def rclone_download_folder_images(remote_name, folder_id, dest_local_dir, image_
             args += ['--include', f'*{ext}', '--include', f'*{ext.upper()}']
         code, _, stderr = _run_rclone(args, timeout=RCLONE_FOLDER_COPY_TIMEOUT)
         if code != 0:
-            raise ValueError(f'rclone copy(이미지 폴더) 실패: {stderr.decode("utf-8", "replace")[-300:]}')
+            detail = stderr.decode("utf-8", "replace")
+            raise RcloneDownloadError(f'rclone copy(이미지 폴더) 실패: {detail[-300:]}', detail)
         if not os.listdir(tmp_dir):
             raise ValueError('이미지 폴더에서 받은 이미지가 없습니다')
         shutil.rmtree(dest_local_dir, ignore_errors=True)

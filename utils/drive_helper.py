@@ -554,13 +554,14 @@ def split_gdrive_file_id(path):
     return base, (file_id or None)
 
 
-def download_gdrive_file(file_id, dest_path, timeout=60):
+def download_gdrive_file(file_id, dest_path, timeout=60, errors=None):
     """Google Drive 파일 하나를 file_id로 내려받아 dest_path에 저장한다 (성공 시 True).
 
     API 키가 있으면 files.get?alt=media로 바로 받고, 없으면 공개 다운로드 엔드포인트를
     쓰되 대용량 파일에서 뜨는 "바이러스 검사 확인" 경고 페이지(confirm 토큰 필요)를 처리한다.
     임시 파일에 받은 뒤 원자적으로 rename하여, 다운로드 도중 실패해도 손상된 파일이
     캐시에 남지 않게 한다.
+    errors: 리스트를 주면 실패 사유(HTTP 오류면 응답 본문 앞부분 포함)를 문자열로 담아 준다.
     """
     from dotenv import load_dotenv
     load_dotenv(os.path.join(MEDIA_SERVER_DIR, '.env'))
@@ -630,7 +631,19 @@ def download_gdrive_file(file_id, dest_path, timeout=60):
         os.rename(tmp_path, dest_path)
         return True
     except Exception as e:
-        print(f"[gdrive_helper ❌] File download failed (file_id={file_id}): {e}")
+        detail = str(e)
+        if isinstance(e, urllib.error.HTTPError):
+            # 403은 사유(한도 초과/자동 요청 차단/권한 없음)가 응답 본문에만 있다.
+            try:
+                body = ' '.join(e.read(4000).decode('utf-8', 'replace').split())
+                if api_key:
+                    body = body.replace(api_key, '***')
+                detail = f"{detail} | {body[:600]}"
+            except Exception:
+                pass
+        print(f"[gdrive_helper ❌] File download failed (file_id={file_id}): {detail}")
+        if errors is not None:
+            errors.append(detail)
         if os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
@@ -765,7 +778,7 @@ def fetch_gdrive_page_bytes(file_id, header_offset, compress_size, data_offset=N
     return page_bytes
 
 
-def resolve_gdrive_local_path(virtual_path):
+def resolve_gdrive_local_path(virtual_path, errors=None):
     """gdrive:// 가상 경로를 실제 로컬 캐시 파일 경로로 해석한다.
 
     이미 로컬에 캐시돼 있으면 즉시 그 경로를 반환하고, 없으면 Drive에서 동기적으로
@@ -793,7 +806,7 @@ def resolve_gdrive_local_path(virtual_path):
 
     print(f"[gdrive_helper] ⬇️ Remote file not cached, starting synchronous download: {os.path.basename(base_path)} (id={file_id})")
     disk_cache_manager.clean_up_if_needed()
-    ok = download_gdrive_file(file_id, local_path)
+    ok = download_gdrive_file(file_id, local_path, errors=errors)
     if not ok:
         return virtual_path
 

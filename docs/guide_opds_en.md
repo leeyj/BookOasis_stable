@@ -18,7 +18,7 @@ When attempting to connect, Basic Authentication using the **ID and password use
 ### 🌐 General OPDS Catalog Address
 > `http://<SERVER_IP_OR_DOMAIN>:5930/opds`
 * **Access Permission**: Accessible with any general user account registered in BookOasis.
-* **Download and page-view permission** (since 3.2.2): same as the web. Books outside the account's category permission cannot be downloaded (404); accounts without download permission, or books rated above the account's content rating, are refused (403). Comic page viewing (OPDS-PSE) checks category and rating only.
+* **Download and page-view permission** (since 3.2.2): same as the web. Books outside the account's category permission cannot be downloaded (404); accounts without download permission, or books rated above the account's content rating, are refused (403). Comic page viewing (OPDS-PSE) checks category and rating only. File downloads from `/app-opds` follow the same rules since 3.3.4.
 * **List permission** (since 3.2.7): category, series and book lists, recently added, favorites, recently read and search follow the web's category permission. Books in categories outside the account's permission are left out of lists and covers. Applies to both `/opds` and `/app-opds`. Content rating is not applied to lists; it is checked on download and page view only.
 * **Provided Categories**:
   * Browse series by library
@@ -35,14 +35,12 @@ When attempting to connect, Basic Authentication using the **ID and password use
 ### 📖 Dedicated Address for Tachiyomi / Mihon
 > General: `http://<SERVER_IP_OR_DOMAIN>:5930/app-opds`
 > Adult: `http://<SERVER_IP_OR_DOMAIN>:5930/app-opds-adult`
-* This is a dedicated endpoint for special apps like Tachiyomi or Mihon. It is optimized to be parsed smoothly by these apps following the standard OPDS format, and also provides integrated search features.
+* This is a dedicated endpoint for special apps like Tachiyomi or Mihon. It is optimized to be parsed smoothly by these apps following the standard OPDS format. Search on this address (`/app-opds/search`) is currently disabled and returns 503; use the `/opds` address if you need search.
 
 ### 🔍 OPDS Search Endpoints (OpenSearch Support)
 BookOasis OPDS feeds support the OpenSearch specification, enabling keyword searches (matching title, series, or author) directly from compatible external reader apps.
 * **General Search URL**: `http://<SERVER_IP_OR_DOMAIN>:5930/opds/search?q={searchTerms}`
 * **Adult Search URL**: `http://<SERVER_IP_OR_DOMAIN>:5930/opds-adult/search?q={searchTerms}`
-* **Tachiyomi General Search URL**: `http://<SERVER_IP_OR_DOMAIN>:5930/app-opds/search?q={searchTerms}`
-* **Tachiyomi Adult Search URL**: `http://<SERVER_IP_OR_DOMAIN>:5930/app-opds-adult/search?q={searchTerms}`
 > Note: Most modern OPDS apps (such as Moon+ Reader, KyBook, etc.) will automatically detect the search API URL if you simply register the root catalog URL.
 
 
