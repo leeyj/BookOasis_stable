@@ -82,6 +82,8 @@ def _group_history_items(items):
             'series_alias': current.get('series_alias', '') or '',
             'cover_image': current.get('cover_image'),
             'file_format': current.get('file_format'),
+            'author': current.get('author') or '',
+            'genre': current.get('genre') or '',
             'pages_read': current.get('pages_read') or 0,
             'total_pages': current.get('total_pages') or 0,
             'is_completed': current.get('is_completed') or 0,
@@ -120,7 +122,7 @@ class ReadingHistoryService:
         hide_completed = (row_hide == '1')
 
         # 설정별로 캐시를 분리해 노출 개수 변경을 즉시 반영한다.
-        cache_key = f"cache:history:v8:{db_type}:{user_id}:{limit}:{int(hide_completed)}"
+        cache_key = f"cache:history:v9:{db_type}:{user_id}:{limit}:{int(hide_completed)}"
         cached_data = redis_get(cache_key)
         if cached_data:
             try:
@@ -155,6 +157,8 @@ class ReadingHistoryService:
                 'series_alias': r.get('series_alias', '') or '',
                 'cover_image' : get_cover_image_with_t(r['cover_image'], r['cover_updated_at']),
                 'file_format' : r['file_format'],
+                'author'      : r.get('author') or '',
+                'genre'       : r.get('genre') or '',
                 'pages_read'  : r['pages_read']  or 0,
                 'total_pages' : r['total_pages'] or 0,
                 'is_completed': r['is_completed'] or 0,

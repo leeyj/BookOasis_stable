@@ -12,6 +12,7 @@ from flask import Blueprint, request, Response, jsonify, session
 from api.helpers.route_helpers import error_response, current_user_id
 from api.auth import login_required, check_adult_permission
 import database
+from services.playback_progress import overall_progress_pct
 from services.reading_progress_service import get_book_complete_percent
 
 audiobook_bp = Blueprint('audiobook_api', __name__)
@@ -581,9 +582,8 @@ def audiobook_progress_api(aid):
         total_pct = 100.0 if is_completed else 0.0
         if not is_completed:
             try:
-                ab_row = AudiobookRepository.get_audiobook_by_id(aid)
-                if ab_row and ab_row.get('total_duration') and ab_row['total_duration'] > 0:
-                    total_pct = min(100.0, (current_time / ab_row['total_duration']) * 100.0)
+                tracks = AudiobookRepository.get_audiobook_tracks(aid)
+                total_pct = overall_progress_pct(tracks, track_id, current_time) or 0.0
             except Exception:
                 pass
 

@@ -9,6 +9,7 @@ from utils.cover_helper import get_cover_image_with_t, resolve_series_cover, inv
 from utils.redis_helper import redis_delete_pattern
 from utils.permission_clause import build_library_permission_clause
 from services.cover_storage_service import get_covers_dir
+from services.playback_progress import overall_progress_pct
 from services.reading_progress_service import get_book_complete_percent
 
 # album.yaml genres의 분류 머리말처럼 정보가 없는 값
@@ -64,6 +65,11 @@ class BookDetailService:
 
             # 트랙 목록
             track_rows = AudiobookRepository.get_audiobook_tracks(aid)
+            # 예전에 저장된 값은 앞 트랙의 길이가 빠져 있어, 저장값 대신 지금 위치로 다시 계산한다
+            if prog_row:
+                recalculated = overall_progress_pct(track_rows, current_track_id, current_time, is_completed)
+                if recalculated is not None:
+                    total_progress_pct = recalculated
             track_progress = AudiobookRepository.get_audiobook_track_progress(aid, user_id)
             current_track_number = None
             if current_track_id is not None:
@@ -182,6 +188,11 @@ class BookDetailService:
 
             # 에피소드 목록
             episode_rows = VideoRepository.get_video_episodes(vid)
+            # 예전에 저장된 값은 앞 에피소드의 길이가 빠져 있어, 저장값 대신 지금 위치로 다시 계산한다
+            if prog_row:
+                recalculated = overall_progress_pct(episode_rows, current_episode_id, current_time, is_completed)
+                if recalculated is not None:
+                    total_progress_pct = recalculated
             episode_progress = VideoRepository.get_video_episode_progress_map(vid, user_id)
 
             meta = {

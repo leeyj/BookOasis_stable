@@ -1,4 +1,9 @@
 # CHANGELOG
+## v3.3.5
+- (fix) 홈 '선호 장르 통계'가 장르가 아니라 파일 형식 비율을 보여 주던 문제, '현재 읽는 중'에 작가가 비던 문제 수정 | The home "genre" card showed file formats instead of genres, and "currently reading" had no author. Both fixed
+- (fix) 홈 '현재 읽는 중'의 EPUB 진행률이 일부 책에서 표지 진행 막대와 다르던 문제 수정 | EPUB progress in "currently reading" on the home screen could differ from the bar on the cover
+- (fix) 오디오북·영상의 전체 진행률이 틀리던 문제 수정: 앞 트랙·강의의 길이를 빼고 계산하고 있었음. 길이를 모르는 파일이 있으면 몇 번째인지로 계산(홈, 상세 화면) | Overall progress of audiobooks and video courses was wrong because earlier tracks were not counted. If some lengths are unknown, it now goes by track position (home and detail screens)
+- (ui) 라이트 테마에서 연속 독서 점과 목표 원의 바탕이 안 보이던 문제 수정, 기본 테마의 흐린 글자를 더 밝게 | Light theme: the empty streak dots and goal ring track are visible again. Default theme: muted text is brighter
 ## v3.3.4
 - (security) 타치요미/미혼용 주소(/app-opds)의 파일 받기가 카테고리·다운로드 권한과 열람 등급을 확인하지 않던 문제: 이제 /opds 받기와 같은 규칙을 적용(로그인은 전에도 필요했음) | File downloads on the Tachiyomi/Mihon address (/app-opds) did not check category permission, download permission or content rating. They now follow the same rules as /opds downloads (sign-in was already required)
 - (fix) `ADD_PLUGIN`을 맞게 설정해도 비공개 플러그인이 켜지지 않던 문제: 플러그인이 부르는 확인 API가 로그인을 요구하고 있었음. 플러그인은 고칠 필요 없음 | Private plugins stayed off even with `ADD_PLUGIN` set correctly, because the check API they call required a login. No plugin changes are needed

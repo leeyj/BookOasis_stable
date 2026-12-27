@@ -17,7 +17,7 @@
             <div id="streak-dots-container" style="display: flex; justify-content: center; gap: 0.3rem; margin-top: 0.3rem;">
                 <span class="streak-dot active" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8;"></span>
                 <span class="streak-dot active" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8;"></span>
-                <span class="streak-dot" style="width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.15);"></span>
+                <span class="streak-dot" style="width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--app-text-primary) 15%, transparent);"></span>
                 <span class="streak-dot active" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8;"></span>
                 <span class="streak-dot active" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8;"></span>
                 <span class="streak-dot active" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8;"></span>
@@ -51,11 +51,11 @@
             
             <div class="goal-ring-container" style="position: relative; width: 75px; height: 75px; display: flex; align-items: center; justify-content: center; margin: 0.2rem 0;">
                 <svg width="75" height="75" viewBox="0 0 70 70" style="transform: rotate(-90deg);">
-                    <circle cx="35" cy="35" r="27" stroke="rgba(255, 255, 255, 0.1)" stroke-width="6" fill="none" />
+                    <circle cx="35" cy="35" r="27" style="stroke: color-mix(in srgb, var(--app-text-primary) 15%, transparent);" stroke-width="6" fill="none" />
                     <circle id="goal-svg-progress" cx="35" cy="35" r="27" stroke="var(--app-accent)" stroke-width="6" fill="none" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="120" style="transition: stroke-dashoffset 0.8s ease-in-out;" />
                 </svg>
                 <div style="position: absolute; text-align: center;">
-                    <div style="font-size: 1.05rem; font-weight: 800; color: #ffffff; line-height: 1;">
+                    <div style="font-size: 1.05rem; font-weight: 800; color: var(--app-text-primary); line-height: 1;">
                         <span id="goal-completed-count">0</span>
                     </div>
                     <div style="font-size: 0.65rem; color: var(--app-text-muted); margin-top: 0.1rem;">/ <span id="goal-target-count">30</span><span data-i18n="dashboard.unit_books">권</span></div>

@@ -12,6 +12,7 @@ from api.helpers.route_helpers import error_response, current_user_id
 from api.auth import login_required, admin_required
 import database
 
+from services.playback_progress import overall_progress_pct
 from services.reading_progress_service import get_book_complete_percent
 video_bp = Blueprint('video_api', __name__)
 
@@ -496,9 +497,8 @@ def video_progress_api(vid):
         total_pct = 100.0 if is_completed else 0.0
         if not is_completed:
             try:
-                v_row = VideoRepository.get_video_by_id(vid)
-                if v_row and v_row.get('total_duration') and v_row['total_duration'] > 0:
-                    total_pct = min(100.0, (current_time / v_row['total_duration']) * 100.0)
+                episodes = VideoRepository.get_video_episodes(vid)
+                total_pct = overall_progress_pct(episodes, episode_id, current_time) or 0.0
             except Exception:
                 pass
 
@@ -518,6 +518,13 @@ def video_progress_api(vid):
                 VideoRepository.save_video_episode_progress(
                     vid, user_id, episode_id, current_time, episode_progress_pct, episode_is_completed
                 )
+
+            # 홈의 최근 본 목록 캐시(최대 1시간)를 비워 진행률이 바로 보이게 한다 (오디오북과 같은 처리)
+            try:
+                from utils.redis_helper import redis_delete_pattern
+                redis_delete_pattern(f"cache:history*:video:{user_id}:*")
+            except Exception:
+                pass
 
             return jsonify({
                 'success': True,

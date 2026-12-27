@@ -201,7 +201,7 @@ class ReadingProgressRepository:
                 cursor.execute("""
                     SELECT a.id, a.library_id, a.title, '' AS title_alias, a.title AS series_name, '' AS series_alias,
                            CONCAT('/api/media/audiobooks/', a.id, '/cover') AS cover_image,
-                           a.updated_at AS cover_updated_at, 'audiobook' AS file_format,
+                           a.updated_at AS cover_updated_at, 'audiobook' AS file_format, a.author AS author,
                            COALESCE(p.current_time, 0) AS pages_read, a.total_tracks AS total_pages, a.total_tracks AS total_tracks,
                            COALESCE(a.is_favorite, 0) AS is_favorite, COALESCE(p.is_completed, 0) AS is_completed,
                            0 AS has_unfinished_siblings, p.last_listened_at AS last_read_at, 0 AS metadata_locked
@@ -261,8 +261,8 @@ class ReadingProgressRepository:
                         SELECT ranked_history.*
                         FROM (
                             SELECT b.id, b.library_id, b.title, b.title_alias, b.series_name, b.series_alias,
-                                   b.cover_image, b.cover_updated_at, b.file_format, p.pages_read, b.total_pages,
-                                   p.last_read_at, p.user_id,
+                                   b.cover_image, b.cover_updated_at, b.file_format, b.author, b.genre,
+                                   p.pages_read, b.total_pages, p.last_read_at, p.user_id,
                                    CASE WHEN uf.book_id IS NULL THEN 0 ELSE 1 END AS is_favorite,
                                    p.is_completed, COALESCE(b.metadata_locked, 0) AS metadata_locked,
                                    ROW_NUMBER() OVER (

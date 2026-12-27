@@ -7,8 +7,63 @@ from utils.i18n import _t
 from services.reading_history_service import ReadingHistoryService
 from repositories.settings_repository import SettingsRepository
 from repositories.reading_progress_repository import ReadingProgressRepository
+from services.playback_progress import overall_progress_pct
 
 dashboard_insights_bp = Blueprint('dashboard_insights_api', __name__)
+
+
+def _progress_pct(book):
+    """읽는 중인 책의 진행률. EPUB의 pages_read는 이미 퍼센트라 total_pages로 나누지 않는다(표지 진행 막대 ui.js와 같은 규칙)."""
+    pages_read = book.get('pages_read') or 0
+    total_pages = book.get('total_pages') or 0
+    if str(book.get('file_format') or '').lower() == 'epub':
+        return int(min(99, round(pages_read)))
+    return int(min(99, round((pages_read / total_pages) * 100))) if total_pages > 0 else 10
+
+
+def _playback_pct(db_type, item_id, user_id):
+    """오디오북·영상 진행률. 이력의 pages_read는 현재 트랙 안의 초라서 트랙 목록을 보고 계산한다."""
+    if db_type == 'audiobook':
+        from repositories.audiobook_repository import AudiobookRepository
+        progress = AudiobookRepository.get_audiobook_progress(item_id, user_id) or {}
+        items, current_id = AudiobookRepository.get_audiobook_tracks(item_id), progress.get('current_track_id')
+    else:
+        from repositories.video_repository import VideoRepository
+        progress = VideoRepository.get_video_progress(item_id, user_id) or {}
+        items, current_id = VideoRepository.get_video_episodes(item_id), progress.get('current_episode_id')
+    return int(round(overall_progress_pct(items, current_id, progress.get('current_time')) or 0))
+
+
+def _format_label(file_format):
+    """파일 형식의 표시 이름. 요청 언어(bookoasis_lang 쿠키)를 따른다."""
+    fmt = str(file_format or '').strip().upper()
+    if not fmt:
+        return _t('dashboard.genre_misc')
+    if fmt in ('CBZ', 'CBR', 'ZIP', 'RAR'):
+        return _t('dashboard.genre_comic', fmt=fmt)
+    if fmt == 'EPUB':
+        return _t('dashboard.genre_epub')
+    if fmt == 'TXT':
+        return _t('dashboard.genre_txt')
+    if fmt == 'PDF':
+        return _t('dashboard.genre_pdf')
+    if fmt in ('MP3', 'M4B'):
+        return _t('dashboard.genre_audiobook', fmt=fmt)
+    if fmt == 'VIDEO':
+        return _t('dashboard.genre_video')
+    return _t('dashboard.genre_other_format', fmt=fmt)
+
+
+def _count_genres(books):
+    """장르별 권수. 장르는 쉼표로 나눈다(LibraryService.get_media_genres와 같은 규칙).
+    장르가 있는 책이 하나도 없을 때만 파일 형식으로 대신 센다 - 장르와 형식을 섞으면 비율이 뜻을 잃는다."""
+    counts = Counter()
+    for book in books:
+        counts.update({g.strip() for g in str(book.get('genre') or '').split(',') if g.strip()})
+    if not counts:
+        counts.update(_format_label(book.get('file_format')) for book in books)
+    return counts
+
 
 @dashboard_insights_bp.route('/api/dashboard/insights', methods=['GET'])
 def get_dashboard_insights():
@@ -32,10 +87,8 @@ def get_dashboard_insights():
             for b in history_books:
                 is_comp = b.get('is_completed', 0) == 1
                 pages_read = b.get('pages_read', 0)
-                total_pages = b.get('total_pages', 0)
-                
                 if not is_comp and pages_read > 0:
-                    pct = int(min(99, round((pages_read / total_pages) * 100))) if total_pages > 0 else 10
+                    pct = _playback_pct(db_type, b['id'], user_id) if db_type in ('audiobook', 'video') else _progress_pct(b)
                     item_dict = dict(b)
                     item_dict['progress_pct'] = max(1, min(98, pct))
                     item_dict['format'] = item_dict.get('file_format', '')
@@ -106,35 +159,7 @@ def get_dashboard_insights():
         # 5. Genre Breakdown 2026 (읽은 도서 장르/포맷 집계)
         genre_breakdown = []
         try:
-            counts = Counter()
-            for b in history_books:
-                genre = b.get('genre') or b.get('category') or ''
-                fmt = b.get('file_format') or ''
-                
-                if genre and str(genre).strip():
-                    g_name = str(genre).strip()
-                elif fmt and str(fmt).strip():
-                    fmt_str = str(fmt).strip().upper()
-                    # 표시 이름은 요청 언어(bookoasis_lang 쿠키)로
-                    if fmt_str in ('CBZ', 'CBR', 'ZIP', 'RAR'):
-                        g_name = _t('dashboard.genre_comic', fmt=fmt_str)
-                    elif fmt_str == 'EPUB':
-                        g_name = _t('dashboard.genre_epub')
-                    elif fmt_str == 'TXT':
-                        g_name = _t('dashboard.genre_txt')
-                    elif fmt_str == 'PDF':
-                        g_name = _t('dashboard.genre_pdf')
-                    elif fmt_str in ('MP3', 'M4B'):
-                        g_name = _t('dashboard.genre_audiobook', fmt=fmt_str)
-                    elif fmt_str == 'VIDEO':
-                        g_name = _t('dashboard.genre_video')
-                    else:
-                        g_name = _t('dashboard.genre_other_format', fmt=fmt_str)
-                else:
-                    g_name = _t('dashboard.genre_misc')
-                
-                counts[g_name] += 1
-
+            counts = _count_genres(history_books)
             total_genre_cnt = sum(counts.values())
             colors = ['#a855f7', '#38bdf8', '#34d399', '#f97316', '#ec4899']
 

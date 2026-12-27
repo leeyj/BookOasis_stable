@@ -49,7 +49,7 @@ export async function loadDashboardInsights(libraryType = 'general') {
             dot.style.background = '#38bdf8';
           }
         } else {
-          dot.style.background = 'rgba(255, 255, 255, 0.15)';
+          dot.style.background = 'color-mix(in srgb, var(--app-text-primary) 15%, transparent)';
         }
         dotsContainer.appendChild(dot);
       });
@@ -83,7 +83,7 @@ export async function loadDashboardInsights(libraryType = 'general') {
               <div style="flex: 1; min-width: 0;">
                 <div style="font-size: 0.78rem; font-weight: 700; color: var(--app-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(book.title)}</div>
                 <div style="font-size: 0.68rem; color: var(--app-text-muted); margin-bottom: 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(book.author)}</div>
-                <div style="width: 100%; height: 4px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden;">
+                <div style="width: 100%; height: 4px; background: color-mix(in srgb, var(--app-text-primary) 15%, transparent); border-radius: 2px; overflow: hidden;">
                   <div style="width: ${book.progress_pct}%; height: 100%; background: #38bdf8; border-radius: 2px;"></div>
                 </div>
               </div>
@@ -128,7 +128,7 @@ export async function loadDashboardInsights(libraryType = 'general') {
               <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px;">${escapeHtml(g.name)}</span>
               <span style="color: ${g.color}; font-weight: 700;">${g.pct}%</span>
             </div>
-            <div style="width: 100%; height: 5px; background: rgba(255, 255, 255, 0.1); border-radius: 2.5px; overflow: hidden;">
+            <div style="width: 100%; height: 5px; background: color-mix(in srgb, var(--app-text-primary) 15%, transparent); border-radius: 2.5px; overflow: hidden;">
               <div style="width: ${g.pct}%; height: 100%; background: ${g.color}; border-radius: 2.5px; transition: width 0.6s ease-in-out;"></div>
             </div>
           </div>
