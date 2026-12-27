@@ -20,7 +20,7 @@ force_utf8_stdio()
 import builtins
 import datetime
 import database
-from utils.db_retry import run_write_with_retry
+from utils.db_retry import run_write_with_retry, commit_with_retry
 from tools.scanner.cover import get_series_cover_fallback, COVER_THUMB_MAX_W, COVER_THUMB_MAX_H, save_as_thumbnail_webp
 
 # 우아한 종료 시그널 감지 플래그
@@ -485,6 +485,9 @@ def run_lazy_cover_extraction(target_book_id=None, target_db_type=None,
             else:
                 print(f"[Lazy-Scanner] 📋 Loaded candidate book records that need scanning from DB({db_type}) ({len(books)} total). Checking files on disk...")
             library_remote_map = _fetch_library_remote_map(cursor)
+            # 읽기 트랜잭션을 여기서 닫는다. MariaDB는 SELECT만 해도 커밋까지 books의 테이블 변경(DDL)을 막는데,
+            # 파일 확인과 표지 추출은 첫 DB 쓰기까지 몇 분씩 걸릴 수 있다 (2026-12-28 스캔 중 부팅 멈춤과 같은 이유).
+            commit_with_retry(conn, 'lazy-candidates')
 
             targets = _build_scan_targets(
                 db_type,
@@ -1024,6 +1027,7 @@ def run_lazy_video_duration_backfill():
             LIMIT ?
         """, (GDRIVE_EPISODE_LIKE, MAX_EPISODES_PER_RUN))
         candidates = cursor.fetchall()
+        commit_with_retry(conn, 'lazy-video-candidates')  # ffprobe가 도는 동안 video_episodes를 잠가 두지 않는다
 
         if not candidates:
             print("[Lazy-Scanner] 🎬 No unanalyzed video episodes. Skipping.")
@@ -1166,6 +1170,7 @@ def run_lazy_video_container_revalidation():
             LIMIT ?
         """, (GDRIVE_EPISODE_LIKE, MAX_EPISODES_PER_RUN))
         candidates = cursor.fetchall()
+        commit_with_retry(conn, 'lazy-video-candidates')  # ffprobe가 도는 동안 video_episodes를 잠가 두지 않는다
 
         if not candidates:
             print("[Lazy-Scanner] 🎬 No video episodes to recheck. Skipping.")

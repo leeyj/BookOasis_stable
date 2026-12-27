@@ -1,4 +1,7 @@
 # CHANGELOG
+## v3.3.6
+- (fix) MariaDB: 스캔 중에 웹 서버가 자동으로 새로 뜨면 스캔이 끝날 때까지 몇 분씩 응답하지 않던 문제 수정 | MariaDB: when the web server restarted itself during a scan, it did not respond for minutes until the scan finished. Fixed
+- (fix) MariaDB: 새벽 표지 추출·영상 정보 검사가 도는 동안 DB 테이블을 잡아 두지 않게 수정 | MariaDB: the background cover and video checks no longer hold database tables while they run
 ## v3.3.5
 - (fix) 홈 '선호 장르 통계'가 장르가 아니라 파일 형식 비율을 보여 주던 문제, '현재 읽는 중'에 작가가 비던 문제 수정 | The home "genre" card showed file formats instead of genres, and "currently reading" had no author. Both fixed
 - (fix) 홈 '현재 읽는 중'의 EPUB 진행률이 일부 책에서 표지 진행 막대와 다르던 문제 수정 | EPUB progress in "currently reading" on the home screen could differ from the bar on the cover

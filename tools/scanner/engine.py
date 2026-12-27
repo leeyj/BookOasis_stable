@@ -254,6 +254,10 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
         if gdrive_view_remote:
             gdrive_meta_dirs = {}
             print(f"[Scanner] gdrive remote '{gdrive_view_remote}' is configured - listing/metadata via rclone, no Range offsets.")
+    # 여기까지 읽은 트랜잭션을 닫고 순회를 시작한다. MariaDB는 autocommit=False라 SELECT만 해도 books의
+    # 메타데이터 잠금이 커밋까지 남는데, 원격 목록 조회는 몇 분씩 걸려 그동안 books의 DDL이 전부 막혔다
+    # (2026-12-28: 웹 워커 재활용 부팅이 구글 링크 스캔이 끝날 때까지 멈춤).
+    _commit_with_retry(conn, 'pre-listing')
     for t_path in target_paths:
         check_cancel('folder listing', data_changed=False)
         if is_gdrive_url(t_path):
@@ -456,6 +460,7 @@ def _scan_library_internal(conn, db_path, library_id, physical_path, force, db_t
 
     cursor.execute("SELECT name, content_kind FROM libraries WHERE id = ?", (library_id,))
     lib_row = cursor.fetchone()
+    _commit_with_retry(conn, 'pre-processing')  # 첫 flush까지 읽기 트랜잭션을 열어 두지 않는다 (위 pre-listing과 같은 이유)
     library_name = lib_row['name'] if lib_row else f"Lib_{library_id}"
     # 웹툰 속성 카테고리는 모든 폴더를 작품(회차 묶음)으로 보고 회차에 대표 표지를 쓴다 (series_cover_fill.py).
     from tools.scanner.series_cover_fill import WEBTOON_LIBRARY_KIND, representative_covers_by_folder
@@ -1126,7 +1131,8 @@ def _scan_library_covers_only_internal(conn, db_path, library_id, physical_path,
         FROM books WHERE library_id = ?
     """, (library_id,))
     rows = cursor.fetchall()
-    
+    _commit_with_retry(conn, 'cover-scan-read')  # 표지 추출 내내 books를 잠가 두지 않는다 (pre-listing과 같은 이유)
+
     if not rows:
         print(f"[Scanner-Covers] No books to scan.")
         return

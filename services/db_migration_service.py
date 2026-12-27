@@ -895,6 +895,7 @@ def _connect_and_init_schema(db_type, schema):
             # 무시돼 신규 테이블이 누락됨), db_schema_updater를 거치지 않는 시작 경로에서도
             # 중앙 스키마를 먼저 적용한다.
             from services.schema_mariadb import MARIADB_CENTRAL_SCHEMA
+            _limit_ddl_lock_wait(conn._conn)
             for stmt in (s.strip() for s in MARIADB_CENTRAL_SCHEMA.split(';')):
                 if not stmt:
                     continue
@@ -1407,6 +1408,22 @@ def _backfill_html_entities_video_titles_sqlite(conn):
         print(f"  [WARN] SQLite video HTML entity title fix failed: {e}")
 
 
+# 부팅 마이그레이션의 DDL이 테이블 잠금(메타데이터 잠금)을 기다리는 최대 시간(초). MariaDB 기본값은 86400초라,
+# 진행 중인 스캔이 books를 읽은 트랜잭션을 열어 두면 웹 워커 재활용 부팅이 그 스캔이 끝날 때까지 멈췄다
+# (2026-12-28 홈 서버, 4분씩). 못 얻으면 그 문장만 실패로 남기고 부팅을 계속한다 - 다음 시작 때 다시 시도한다.
+MIGRATION_LOCK_WAIT_SECONDS = 10
+
+
+def _limit_ddl_lock_wait(raw_conn, seconds=MIGRATION_LOCK_WAIT_SECONDS):
+    """이 MariaDB 세션의 lock_wait_timeout을 바꾼다. seconds=None이면 서버 기본값으로 되돌린다(풀 연결 반납 전)."""
+    try:
+        value = 'DEFAULT' if seconds is None else int(seconds)
+        with raw_conn.cursor() as cur:
+            cur.execute(f"SET SESSION lock_wait_timeout = {value}")
+    except Exception as e:
+        print(f"[DB-Migration] could not set lock_wait_timeout: {e}")
+
+
 def _connect_mariadb_db(logical_name):
     """아래 MariaDB 보강 함수들은 DB를 'media_general'처럼 기본 접두사 이름으로 적는다.
     실제 연결은 MARIADB_DATABASE_PREFIX를 따라야 한다 - 접두사를 바꾼 설치에서 다른 인스턴스의
@@ -1416,7 +1433,9 @@ def _connect_mariadb_db(logical_name):
     name = str(logical_name)
     if name.startswith('media_'):
         name = prefix + name[len('media_'):]
-    return connect_mariadb(name)
+    conn = connect_mariadb(name)
+    _limit_ddl_lock_wait(conn)
+    return conn
 
 
 def _backfill_html_entities_video_titles_mariadb():
@@ -1453,7 +1472,10 @@ def _backfill_html_entities_video_titles_mariadb():
 
 def _fix_mariadb_column_collations():
     """일부 컬럼의 charset/collation을 utf8mb4/utf8mb4_bin으로 강제 보정한다
-    (경로/파일명 비교가 대소문자 구분 바이너리여야 하는 컬럼들)."""
+    (경로/파일명 비교가 대소문자 구분 바이너리여야 하는 컬럼들).
+
+    이미 맞는 컬럼에는 ALTER를 보내지 않는다. 바꿀 것이 없는 ALTER도 테이블의 배타 잠금을 기다리므로,
+    워커가 재활용될 때마다 진행 중인 스캔에 막혔다."""
     col_collations = [
         ('media_general', 'books', 'file_path', 'VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL'),
         ('media_adult', 'books', 'file_path', 'VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL'),
@@ -1462,12 +1484,27 @@ def _fix_mariadb_column_collations():
     for db_name, tbl, col_name, col_def in col_collations:
         try:
             conn = _connect_mariadb_db(db_name)
-            cur = conn.cursor()
-            cur.execute(f"ALTER TABLE `{tbl}` MODIFY COLUMN `{col_name}` {col_def}")
-            conn.commit()
-            conn.close()
-        except Exception:
-            pass
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT COLUMN_TYPE AS col_type, COLLATION_NAME AS col_collation, IS_NULLABLE AS col_nullable "
+                    "FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+                    (tbl, col_name),
+                )
+                row = cur.fetchone()
+                if not row:
+                    continue
+                current = tuple(str(row[k] or '').lower() for k in ('col_type', 'col_collation', 'col_nullable'))
+                if current == ('varchar(500)', 'utf8mb4_bin', 'no'):
+                    continue
+                cur.execute(f"ALTER TABLE `{tbl}` MODIFY COLUMN `{col_name}` {col_def}")
+                conn.commit()
+                print(f"  [+] Fixed MariaDB column collation: `{db_name}`.`{tbl}`.{col_name}")
+            finally:
+                conn.close()
+        except Exception as e:
+            print(f"  [!] Failed to fix MariaDB column collation: `{db_name}`.`{tbl}`.{col_name} -> {e}")
 
 
 def _ensure_mariadb_columns():
@@ -1688,6 +1725,8 @@ def run_full_migration():
             _purge_old_scan_history(db_type)
             _rebuild_series_summary_if_needed(conn, db_type)
         finally:
+            if database.is_mariadb_mode():
+                _limit_ddl_lock_wait(conn._conn, None)
             conn.close()  # 단계 하나가 예외로 끝나도 풀 슬롯이 남지 않게(2.9.6)
 
     if database.is_mariadb_mode():
