@@ -47,7 +47,8 @@ def get_collection_detail(collection_id):
     
     db_type = _get_target_db()
     try:
-        detail = CollectionService.get_collection_detail(db_type, collection_id, user_id)
+        detail = CollectionService.get_collection_detail(db_type, collection_id, user_id,
+                                                         viewer={'user_id': user_id, 'role': role})
         return jsonify({'success': True, 'collection': detail})
     except Exception as e:
         return jsonify({'error': str(e)}), 400

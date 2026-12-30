@@ -16,12 +16,12 @@ class CollectionService:
         return CollectionRepository.get_user_collections(db_type, user_id)
 
     @staticmethod
-    def get_collection_detail(db_type, collection_id, user_id):
+    def get_collection_detail(db_type, collection_id, user_id, viewer=None):
         coll = CollectionRepository.get_collection_by_id(db_type, collection_id, user_id=user_id)
         if not coll:
             raise ValueError("컬렉션을 찾을 수 없거나 접근 권한이 없습니다.")
 
-        items = CollectionRepository.get_collection_items(db_type, collection_id)
+        items = CollectionRepository.get_collection_items(db_type, collection_id, viewer=viewer)
         
         # Enrich items (if series_name item, fetch series representative cover & book count)
         enriched_items = []
@@ -29,7 +29,10 @@ class CollectionService:
             item_dict = dict(item)
             if item.get('series_name'):
                 s_name = item['series_name']
-                series_books = BookRepository.get_books_by_series(db_type, s_name, user_id=user_id)
+                series_books = BookRepository.get_books_by_series(db_type, s_name, user_id=user_id, viewer=viewer)
+                # 볼 수 있는 책이 없는 시리즈는 뺀다(오디오북·영상 DB에는 책이 없어 해당 없음)
+                if not series_books and db_type in ('general', 'adult') and viewer and viewer.get('role') != 'admin':
+                    continue
                 book_count = len(series_books) if series_books else 0
                 rep_cover = None
                 rep_format = 'zip'

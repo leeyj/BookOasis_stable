@@ -27,6 +27,10 @@ def _parse_csv_filter_values(raw_value):
             values.append(normalized)
     return values
 
+# 카테고리 편집에만 쓰는 서버 설정값. rclone_rc_url에는 id:password가 들어갈 수 있다.
+_ADMIN_ONLY_LIBRARY_FIELDS = ('physical_path', 'rclone_rc_url', 'gdrive_copy_remote', 'gdrive_view_local_mirror_path')
+
+
 @media_library_routes_bp.route('/api/media/libraries', methods=['GET'])
 @login_required
 def get_media_libraries():
@@ -38,6 +42,10 @@ def get_media_libraries():
         user_id = session.get('user_id')
         role = session.get('role')
         libraries = CategoryService.get_libraries(db_type, user_id=user_id, role=role)
+        if role != 'admin':
+            # 외부 앱이 키가 있다고 보고 읽을 수 있어 키는 남기고 값만 비운다
+            blank = dict.fromkeys(_ADMIN_ONLY_LIBRARY_FIELDS, '')
+            libraries = [{**library, **blank} for library in libraries]
         visible_group_ids = {library.get('group_id') for library in libraries if library.get('group_id') is not None}
         groups = [
             group for group in CategoryService.get_library_groups(db_type)
@@ -304,7 +312,8 @@ def get_media_tags():
     library_id = request.args.get('library_id')
     
     try:
-        tags = LibraryService.get_media_tags(db_type, library_id)
+        tags = LibraryService.get_media_tags(
+            db_type, library_id, viewer={'user_id': session.get('user_id'), 'role': session.get('role')})
         return jsonify({'success': True, 'tags': tags})
     except Exception as e:
         return error_response(e)
@@ -319,7 +328,8 @@ def get_media_genres():
     library_id = request.args.get('library_id')
     
     try:
-        genres = LibraryService.get_media_genres(db_type, library_id)
+        genres = LibraryService.get_media_genres(
+            db_type, library_id, viewer={'user_id': session.get('user_id'), 'role': session.get('role')})
         return jsonify({'success': True, 'genres': genres})
     except Exception as e:
         return error_response(e)

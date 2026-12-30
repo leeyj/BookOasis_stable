@@ -1,4 +1,14 @@
 # CHANGELOG
+## v3.3.7
+- (security) 메타데이터 잠금 해제를 관리자만 할 수 있게 수정 | Only admins can now unlock metadata
+- (security) 카테고리 목록 API가 일반 사용자에게 서버 경로와 rclone 주소를 주지 않게 수정 | The category list API no longer gives non-admin users server paths or rclone addresses
+- (security) 권한 없는 카테고리의 책 제목·쪽수가 책 번호로 조회되던 문제 수정 | Book titles and page counts in categories a user cannot access could be looked up by book number. Fixed
+- (security) 웹 다운로드가 카테고리 권한을 확인하지 않던 문제 수정 | Web downloads did not check category permission. Fixed
+- (security) 메타 추천·컬렉션·음성 준비됨 목록·태그/장르 목록에 권한 없는 카테고리의 내용이 섞이던 문제 수정 | Metadata suggestions, collections, the audio-ready list and tag/genre lists showed content from categories a user cannot access. Fixed
+- (fix) 목록을 불러오는 중에 입력한 검색어와 카테고리 이동이 무시되던 문제 수정 (PR #18 vimholic님) | Search text and category changes made while a list was still loading were ignored. Fixed
+- (fix) 최근 읽은 도서·스마트 추천으로 옮긴 뒤 늦게 도착한 책 목록이 화면을 덮던 문제 수정 | A book list that arrived late could overwrite the recently read or smart recommendation screen. Fixed
+- (fix) `kavita.yaml`의 책 소개가 깨져 있으면 표지까지 나오지 않던 문제 수정 (PR #19 vimholic님) | A broken summary in `kavita.yaml` also lost the covers. Fixed
+- (fix) rclone 위에 mergerfs를 얹은 구성에서 스캔 전 VFS 새로고침이 항상 실패하던 문제 수정 (이슈 #12 Km81님) | The VFS refresh before a scan always failed when mergerfs sits on top of rclone. Fixed
 ## v3.3.6
 - (fix) MariaDB: 스캔 중에 웹 서버가 자동으로 새로 뜨면 스캔이 끝날 때까지 몇 분씩 응답하지 않던 문제 수정 | MariaDB: when the web server restarted itself during a scan, it did not respond for minutes until the scan finished. Fixed
 - (fix) MariaDB: 새벽 표지 추출·영상 정보 검사가 도는 동안 DB 테이블을 잡아 두지 않게 수정 | MariaDB: the background cover and video checks no longer hold database tables while they run

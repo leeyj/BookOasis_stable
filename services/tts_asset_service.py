@@ -127,7 +127,7 @@ PHONON_MIRROR_BASE = f'https://github.com/leeyj/BookOasis_stable/releases/downlo
 # 위 리비전의 파일 sha256 (미러와 공식 저장소 모두 이 값으로 확인한다)
 PHONON_FILE_SHA256 = {
     'config.json': '1828163e7db99f6f3ad287aa3c56296e6abcfe521a1031cd4bf974505c19163e',
-    'tokenizer.json': 'd3fe07052b5b7c798011e086a3e39a964689782adef4198aad783e30ef383ac8',
+    'tokenizer.json': 'd3fe07052b5b7c798011e086a3e39a964689782adef4198aad783e30ef383ac8',  # gitleaks:allow (public checksum)
     'model.q8.gguf': 'd873673cb6e17503d4f64e4ce42454075b8ff661954233c397894f0e976d6151',
 }
 PHONON_FILES = frozenset(PHONON_FILE_SHA256)

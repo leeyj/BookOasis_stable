@@ -7,7 +7,7 @@
 - 토큰, 비밀번호, API 키, 개인 경로를 코드·문서·테스트·커밋 메시지에 넣지 않는다. 예시에는 가짜 값(`example.invalid`, `0000…`)을 쓴다.
 - 대화나 붙여 넣은 로그에 토큰이 보이면 그 값을 저장소에 옮기지 말고 사용자에게 알린다(특히 `eyJ` 로 시작하는 JWT).
 - 이 서버는 홈 자동화(Home Assistant, MQTT)와 통신하지 않는다. 그 자격 증명이나 설정을 추가하지 않고, 이 저장소 밖의 홈 자동화 프로젝트 파일을 읽거나 고치지 않는다.
-- 커밋 전 시크릿 스캔: `pip install pre-commit && pre-commit install` (규칙은 `.gitleaks.toml`).
+- 커밋 전 시크릿 스캔: `pip install pre-commit && pre-commit install` (규칙은 `.gitleaks.toml`). `export_stable.py` 도 푸시 전에 같은 규칙으로 검사하고, 걸리거나 gitleaks가 없으면 멈춘다.
 - Claude 권한 설정은 `.claude/settings.example.json` 샘플만 커밋한다. 실제 경로가 든 설정은 `.claude/settings.local.json`(커밋하지 않음)에 둔다.
 - 배포 스크립트(`deploy.py`, `test_deploy.py`)는 도움말을 보려고도 실행하지 않는다. 실행하면 바로 배포된다.
 

@@ -4,7 +4,7 @@
 from flask import Response, jsonify, request
 from api.helpers.route_helpers import error_response
 
-from api.opds_common.permissions import feed_viewer, viewer_cache_tag
+from api.opds_common.permissions import can_see_book, feed_viewer, viewer_cache_tag
 from api.opds_common.xml import build_external_request_url, get_external_base_url
 
 from services.book_detail_service import BookDetailService
@@ -202,7 +202,13 @@ class AppOpdsHandlers:
         if (not is_adult) and db_type == 'adult' and not self._check_auth_cached(is_adult=True):
             return self._unauthorized()
 
+        viewer, _ = self._viewer(is_adult or db_type == 'adult')
+        if viewer is None:
+            return self._unauthorized()
+
         try:
+            if not can_see_book(db_type, book_id, viewer['user_id'], viewer['role']):
+                return jsonify({'success': False, 'error': 'Book not found'}), 404
             info = BookInfoService.get_viewer_info(db_type, book_id)
             if info is None:
                 return jsonify({'success': False, 'error': 'Book not found'}), 404

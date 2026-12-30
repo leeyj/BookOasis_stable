@@ -7,6 +7,7 @@ tts_audio_books / tts_audio_pieces: 책·설정별 음성 폴더와 그 안 조�
 시각은 DB 시간대 차이가 없는 epoch ms.
 """
 import database
+from repositories.opds_viewer_scope import book_scope
 
 ACTIVE_STATUSES = ('queued', 'running')
 
@@ -374,7 +375,7 @@ class TTSPregenRepository:
             conn.close()
 
     @staticmethod
-    def books_brief(db_type, book_ids, user_id):
+    def books_brief(db_type, book_ids, user_id, viewer=None):
         """"음성 준비됨" 목록 카드용 도서 정보 {book_id: row} (삭제된 책은 빠진다)"""
         ids = [int(i) for i in book_ids]
         if not ids:
@@ -382,6 +383,9 @@ class TTSPregenRepository:
         out = {}
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
+            scope = book_scope(cursor, viewer, '%s')
+            if scope is None:
+                return {}
             for start in range(0, len(ids), 500):
                 chunk = ids[start:start + 500]
                 placeholders = ', '.join(['%s'] * len(chunk))
@@ -389,8 +393,8 @@ class TTSPregenRepository:
                     "SELECT b.id, b.library_id, b.title, b.series_name, b.series_alias, b.author, b.file_format, b.total_pages, "
                     "b.cover_image, b.cover_updated_at, b.cover_align, p.pages_read, p.is_completed "
                     "FROM books b LEFT JOIN user_progress p ON p.book_id = b.id AND p.user_id = %s "
-                    f"WHERE b.id IN ({placeholders}) AND COALESCE(b.is_deleted, 0) = 0",
-                    tuple([user_id] + chunk),
+                    f"WHERE b.id IN ({placeholders}) AND COALESCE(b.is_deleted, 0) = 0{scope[0]}",
+                    tuple([user_id] + chunk + scope[1]),
                 )
                 for row in cursor.fetchall():
                     out[int(row['id'])] = dict(row)

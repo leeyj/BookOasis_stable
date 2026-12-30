@@ -16,6 +16,14 @@ description = "URL에 들어간 사용자:비밀번호"
 regex = '''https?://[^\s:/@]+:[^\s:/@]{4,}@[^\s/]+'''
 keywords = ["http"]
 
+# 설명에 쓰는 형식 예시(user:password@, id:pass@)와 example.invalid 주소만 통과시킨다
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  '''(?i)://(user|username|id):(password|pass|passwd|비밀번호)@''',
+  '''@example\.invalid(:|/|$)''',
+]
+
 [allowlist]
 description = "테스트·문서의 가짜 값"
 paths = ['''tests/fixtures/''', '''\.example\.''']

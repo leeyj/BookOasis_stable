@@ -359,11 +359,11 @@ def enforce_disk_cap(db_type, keep_id=None):
 
 
 # ---- "음성 준비됨" 목록 ----
-def list_ready_books(db_type, user_id, is_admin):
-    """음성이 저장된 책 목록 (서버의 모든 책 — 음성은 공용이라 같은 설정이면 누구나 이어 쓴다).
+def list_ready_books(db_type, user_id, is_admin, viewer=None):
+    """음성이 저장된 책 목록 (음성은 공용이라 같은 설정이면 누구나 이어 쓴다). viewer가 있으면 볼 수 있는 카테고리의 책만.
     카드용 도서 정보 + 음성 설정/음질/용량/길이 + 이 사용자가 지울 수 있는지."""
     rows = TTSPregenRepository.list_audio_books(db_type)
-    books = TTSPregenRepository.books_brief(db_type, {r['book_id'] for r in rows}, int(user_id or 0))
+    books = TTSPregenRepository.books_brief(db_type, {r['book_id'] for r in rows}, int(user_id or 0), viewer=viewer)
     out = []
     for r in rows:
         book = books.get(int(r['book_id']))

@@ -3,6 +3,7 @@
 metadata_repository.py – 도서 상세 메타데이터 및 외부 매핑 데이터 액세스 레이어
 """
 import database
+from repositories.opds_viewer_scope import book_scope
 
 class MetadataRepository:
     @staticmethod
@@ -61,18 +62,21 @@ class MetadataRepository:
             return row['value'] if row else None
 
     @staticmethod
-    def get_meta_recommend(db_type, series_name):
+    def get_meta_recommend(db_type, series_name, viewer=None):
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
+            scope = book_scope(cursor, viewer, '?', alias='books')
+            if scope is None:
+                return []
             cursor.execute(
-                """
+                f"""
                 SELECT MIN(id) AS id, series_name, author, publisher, summary, MAX(cover_image) AS cover_image
                 FROM books
-                WHERE series_name LIKE ? AND (summary IS NOT NULL AND summary != '' AND summary != '등록된 설명이 없습니다.')
+                WHERE series_name LIKE ? AND (summary IS NOT NULL AND summary != '' AND summary != '등록된 설명이 없습니다.'){scope[0]}
                 GROUP BY series_name
                 LIMIT 3
                 """,
-                (f"%{series_name}%",)
+                (f"%{series_name}%", *scope[1])
             )
             rows = cursor.fetchall()
             conn.close()

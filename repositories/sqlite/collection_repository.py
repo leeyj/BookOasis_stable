@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import database
+from repositories.opds_viewer_scope import allowed_library_ids
 
 class CollectionRepository:
     @staticmethod
@@ -145,12 +146,20 @@ class CollectionRepository:
             conn.close()
 
     @staticmethod
-    def get_collection_items(db_type, collection_id):
+    def get_collection_items(db_type, collection_id, viewer=None):
+        """viewer가 있으면 권한 없는 카테고리의 책·오디오북·영상은 뺀다(담긴 기록은 남아 있어 권한을 받으면 다시 보인다)."""
         conn = database.get_connection(db_type)
         cursor = conn.cursor()
         try:
+            allowed = allowed_library_ids(cursor, viewer, '?')
+            scope_sql, scope_params = '', []
+            if allowed is not None:
+                marks = ','.join(['?'] * len(allowed)) or 'NULL'
+                for id_column, alias in (('book_id', 'b'), ('audiobook_id', 'ab'), ('video_id', 'v')):
+                    scope_sql += f" AND (ci.{id_column} IS NULL OR {alias}.library_id IN ({marks}))"
+                    scope_params.extend(allowed)
             cursor.execute(
-                """
+                f"""
                 SELECT ci.*,
                        b.title AS book_title, b.cover_image AS book_cover, b.series_name AS book_series, b.file_format AS book_format,
                        ab.title AS audiobook_title, ab.folder_name AS audiobook_folder,
@@ -159,10 +168,10 @@ class CollectionRepository:
                 LEFT JOIN books b ON b.id = ci.book_id
                 LEFT JOIN audiobooks ab ON ab.id = ci.audiobook_id
                 LEFT JOIN videos v ON v.id = ci.video_id
-                WHERE ci.collection_id = ?
+                WHERE ci.collection_id = ?{scope_sql}
                 ORDER BY ci.sort_order ASC, ci.created_at ASC
                 """,
-                (collection_id,)
+                (collection_id, *scope_params)
             )
             rows = cursor.fetchall()
             return [dict(r) for r in rows] if rows else []

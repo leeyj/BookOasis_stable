@@ -215,6 +215,7 @@
     ]
   }
   ```
+* **관리자 전용 값**: `physical_path`, `rclone_rc_url`, `gdrive_copy_remote`, `gdrive_view_local_mirror_path`는 관리자에게만 실제 값을 줍니다. 일반 사용자에게는 빈 문자열(`""`)입니다(3.3.7부터).
 * **비고**: DB가 잠시 잠겨 있으면 200과 함께 `{success: true, libraries: [], degraded: true, warning}`이 올 수 있습니다. 빈 목록을 "카테고리 없음"으로 처리하기 전에 `degraded`를 확인하십시오.
 
 ---
@@ -360,7 +361,7 @@
 
 ### `[POST]` `/api/media/unlock-metadata`
 * **설명**: 메타데이터 잠금을 해제합니다(`metadata_locked = 0`). 파라미터는 `lock-metadata`와 같습니다. 오디오북(`type=audiobook`)은 `book_id`로만 해제합니다.
-* **권한**: `@login_required`
+* **권한**: `@admin_required` (3.3.7부터. 이전에는 로그인만 확인)
 * **응답**: 성공 시 `{"success": true, "message": ...}`, 대상이 없거나 이미 해제되었으면 404.
 
 ### `[POST/PATCH]` `/api/media/series/alias`
@@ -1617,7 +1618,7 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 * **설명**: 특정 컬렉션의 상세 정보와 담겨 있는 아이템(도서/시리즈/오디오북/비디오) 목록을 조회합니다. 본인 소유 컬렉션이 아니면 조회할 수 없습니다.
 * **쿼리 스트링**:
   * `db_type` (string, 선택): 조회 스코프 (`general` / `adult` / `audiobook` / `video`, 기본값 `general`)
-* **비고**: `items[]`의 각 항목은 담긴 대상 종류에 따라 `type`이 `series` / `book` / `audiobook` / `video` 중 하나로 채워지며, 시리즈 항목은 대표 표지(`cover_image`)와 권수(`book_count`)가 함께 계산되어 내려갑니다.
+* **비고**: `items[]`의 각 항목은 담긴 대상 종류에 따라 `type`이 `series` / `book` / `audiobook` / `video` 중 하나로 채워지며, 시리즈 항목은 대표 표지(`cover_image`)와 권수(`book_count`)가 함께 계산되어 내려갑니다. 카테고리 권한이 없는 항목은 빠지고, 시리즈 권수도 볼 수 있는 책만 셉니다(3.3.7부터).
 * **응답 예시 (200 OK)**:
   ```json
   {
@@ -1686,17 +1687,17 @@ MCP 서버(`tools/mcp_server.py`)의 Tier B 쓰기 도구(`propose_bulk_book_met
 | `GET /api/media/list/jump` | `char`(필수, 초성·영문 대문자·`#`), `limit`, `sort`와 `/list`의 필터 | `{found, index, page, offset_in_page, total}`. 그 글자로 시작하는 첫 항목 위치. `limit`은 목록을 부를 때와 같은 값을 줍니다 |
 | `GET /api/media/list-totals` | `library_id`, `search`, `genres`, `tags`, `filter_mode`, `read_filter` | `{total_series_count, total_book_count}` |
 | `GET /api/media/all-list` | `library_id` | `{series}`. 페이지를 나누지 않으므로 큰 카테고리에서는 `/list`를 쓰십시오 |
-| `GET /api/media/genres`, `/api/media/tags` | `library_id` | `{genres}`, `{tags}` |
+| `GET /api/media/genres`, `/api/media/tags` | `library_id` | `{genres}`, `{tags}`. 권한 있는 카테고리의 값만(3.3.7부터) |
 | `GET /api/media/history` | - | `{books}`. 최근 읽은 도서(기본 30건, 설정 `RECENT_BOOKS_LIMIT`으로 1~100) |
 | `GET /api/media/recently-added` | - | `{books}`. 신규 추가 도서 |
 
 ### 도서 한 권
 | 메서드 · 경로 | 파라미터 | 응답과 설명 |
 | :--- | :--- | :--- |
-| `GET /api/media/books/<book_id>/reader-info` | - | `{book: {id, title, series_name, series_alias, file_format, total_pages, pages_read, …}}`. 책 번호만으로 `openReader()`를 부를 때 씁니다 |
-| `GET /api/media/books/<book_id>/info` | - | `{total_pages, cover_image}` |
-| `GET /api/media/next-book` | `book_id`(필수) | `{next_book}`. 같은 폴더의 다음 권. 없으면 `null` |
-| `GET /api/media/books/<book_id>/download` | - | EPUB·PDF·TXT 원본 파일. 그 밖의 형식은 400, 다운로드 권한이 없거나 열람 등급을 넘으면 403 |
+| `GET /api/media/books/<book_id>/reader-info` | - | `{book: {id, title, series_name, series_alias, file_format, total_pages, pages_read, …}}`. 책 번호만으로 `openReader()`를 부를 때 씁니다. 카테고리 권한이 없으면 404(3.3.7부터) |
+| `GET /api/media/books/<book_id>/info` | - | `{total_pages, cover_image}`. 카테고리 권한이 없으면 404(3.3.7부터, `/app-opds`의 같은 API도 동일) |
+| `GET /api/media/next-book` | `book_id`(필수) | `{next_book}`. 같은 폴더의 다음 권. 없거나 카테고리 권한이 없으면(3.3.7부터) `null` |
+| `GET /api/media/books/<book_id>/download` | - | EPUB·PDF·TXT 원본 파일. 그 밖의 형식은 400, 다운로드 권한이 없거나 열람 등급을 넘으면 403, 카테고리 권한이 없으면 404(3.3.7부터) |
 | `GET /api/media/books/<book_id>/epaper` | - | 내 설정의 "웹 받기 기기"에 맞춘 EPUB(일반 도서관만). 기기 미설정 409, 변환 중 503(`Retry-After`), 변환 불가 422. 자세한 내용은 [device-api.md](./device-api.md) |
 | `POST/PATCH /api/media/author/favorite` | form `author_key`(필수), `is_favorite` | 그 작가의 모든 작품을 즐겨찾기 등록/해제 |
 

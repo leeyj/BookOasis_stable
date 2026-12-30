@@ -8,6 +8,7 @@ from services.book_service import BookService
 from services.book_detail_service import BookDetailService
 from services.metadata_service import MetadataService
 from services.book_info_service import BookInfoService
+from api.opds_common.permissions import can_see_book
 from api.auth import login_required, check_adult_permission, check_download_permission, check_book_rating_permission, admin_required
 from utils.i18n import _t
 
@@ -126,7 +127,8 @@ def get_media_meta_recommend():
         return jsonify({'success': False, 'error': _t('api.err_series_name_missing')}), 400
         
     try:
-        recommends = MetadataService.get_meta_recommend(db_type, series_name)
+        recommends = MetadataService.get_meta_recommend(
+            db_type, series_name, viewer={'user_id': session.get('user_id'), 'role': session.get('role')})
         return jsonify({'success': True, 'recommends': recommends})
     except Exception as e:
         return error_response(e)
@@ -166,7 +168,12 @@ def get_next_book_api():
         return jsonify({'success': False, 'error': _t('api.err_book_id_missing')}), 400
         
     try:
-        next_book = BookService.get_next_book(db_type, book_id, user_id=user_id)
+        try:
+            visible = can_see_book(db_type, book_id, session.get('user_id'), session.get('role'))
+        except ValueError:  # 숫자가 아닌 book_id
+            visible = False
+        # 권한 없는 책도 없는 책과 똑같이 '다음 권 없음'으로 답한다
+        next_book = BookService.get_next_book(db_type, book_id, user_id=user_id) if visible else None
         return jsonify({'success': True, 'next_book': next_book})
     except Exception as e:
         return error_response(e)
@@ -180,6 +187,8 @@ def get_book_info(book_id):
         return jsonify({'success': False, 'error': _t('api.err_no_adult_access')}), 403
     
     try:
+        if not can_see_book(db_type, book_id, session.get('user_id'), session.get('role')):
+            return jsonify({'success': False, 'error': 'Book not found'}), 404
         info = BookInfoService.get_viewer_info(db_type, book_id)
         if info is None:
             return jsonify({'success': False, 'error': 'Book not found'}), 404
@@ -201,6 +210,8 @@ def get_book_reader_info(book_id):
 
     user_id = session.get('user_id')
     try:
+        if not can_see_book(db_type, book_id, session.get('user_id'), session.get('role')):
+            return jsonify({'success': False, 'error': 'Book not found'}), 404
         info = BookInfoService.get_reader_info(db_type, book_id, user_id=user_id)
         if info is None:
             return jsonify({'success': False, 'error': 'Book not found'}), 404
@@ -363,6 +374,9 @@ def download_book(book_id):
     ALLOWED_FORMATS = ('epub', 'pdf', 'txt')
 
     try:
+        # /opds/download와 같은 규칙: 카테고리 권한이 없으면 없는 책과 똑같이 답한다
+        if not can_see_book(db_type, book_id, session.get('user_id'), session.get('role')):
+            return jsonify({'success': False, 'error': _t('api.err_book_not_found')}), 404
         from repositories.book_repository import BookRepository
         row = BookRepository.get_book_basic_info(db_type, book_id)
 
@@ -419,7 +433,7 @@ def lock_media_metadata():
         return error_response(e)
 
 @book_routes_bp.route('/api/media/unlock-metadata', methods=['POST'])
-@login_required
+@admin_required
 def unlock_media_metadata():
     """도서 및 시리즈 메타데이터 잠금 해제 (metadata_locked = 0)"""
     db_type = request.form.get('type', 'general')

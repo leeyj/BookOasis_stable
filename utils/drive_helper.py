@@ -935,7 +935,9 @@ def get_rclone_relative_path(path):
     # 2. Linux/Unix: /mnt/gdrive/Library/Fantasy -> Library/Fantasy
     elif system in ('linux', 'darwin'):
         try:
-            mount_point = _find_best_rclone_mount_point(path)
+            # rclone 위에 mergerfs 등을 얹으면 컨테이너 안에서는 fuse.rclone이 보이지 않는다.
+            # 그때는 다른 원격/FUSE 마운트 지점을 기준으로 삼는다 (새로고침 대상 여부는 is_rclone_vfs_path가 따로 가린다).
+            mount_point = _find_best_rclone_mount_point(path) or _find_best_remote_mount_point(path)
         except Exception as e:
             print(f"[get_rclone_relative_path] Failed to parse Linux mounts: {e}")
             mount_point = ''

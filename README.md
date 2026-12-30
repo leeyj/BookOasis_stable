@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg?style=for-the-badge" alt="AGPLv3" />
 </p>
 
-[English Version (README_EN.md)](./README_EN.md)
+**홈페이지: https://bookoasis.carls-dev.org/** | [English Version (README_EN.md)](./README_EN.md)
 
 북 오아시스는 ZIP/CBZ 압축 파일 형태의 도서 및 만화책을 웹 환경에서 지연 없이 감상할 수 있도록 설계된 초경량, 고성능 개인 미디어 서버입니다.
 

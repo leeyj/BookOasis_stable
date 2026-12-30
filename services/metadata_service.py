@@ -4,8 +4,8 @@ from repositories.metadata_repository import MetadataRepository
 
 class MetadataService:
     @staticmethod
-    def get_meta_recommend(db_type, series_name):
-        rows = MetadataRepository.get_meta_recommend(db_type, series_name)
+    def get_meta_recommend(db_type, series_name, viewer=None):
+        rows = MetadataRepository.get_meta_recommend(db_type, series_name, viewer=viewer)
         return [
             {
                 'id': r['id'],

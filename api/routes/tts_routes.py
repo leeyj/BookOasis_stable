@@ -297,7 +297,8 @@ def list_tts_audio_books():
         return jsonify({'success': True, 'books': []})
     if not check_adult_permission(db_type):
         return jsonify({'success': False, 'error': _t('api.err_no_adult_access')}), 403
-    books = pregen.list_ready_books(db_type, session.get('user_id'), session.get('role') == 'admin')
+    books = pregen.list_ready_books(db_type, session.get('user_id'), session.get('role') == 'admin',
+                                    viewer={'user_id': session.get('user_id'), 'role': session.get('role')})
     books = [b for b in books if check_book_rating_permission(db_type, b['id'])]
     return jsonify({'success': True, 'books': books})
 

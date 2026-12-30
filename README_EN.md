@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg?style=for-the-badge" alt="AGPLv3" />
 </p>
 
+**Website: https://bookoasis.carls-dev.org/en/** | [한국어 (README.md)](./README.md)
+
 An ultra-lightweight, high-performance personal media server designed to let you binge-read books and comics in a web environment without delay, in ZIP/CBZ compressed file formats.
 
 The server provides a light and fast runtime environment by minimizing third-party dependencies and leveraging Python's standard libraries.

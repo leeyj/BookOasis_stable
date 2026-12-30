@@ -87,3 +87,6 @@ docs/user_guide/
 
 # Claude Code 개인 설정 (샘플은 .claude/settings.example.json)
 .claude/settings.local.json
+
+# Generated files (web_service/build_site.py, tools/tts_repro)
+/out/

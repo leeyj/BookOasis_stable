@@ -3,6 +3,7 @@
 book_repository.py – 도서(books), 즐겨찾기(user_favorites) 정보 조회 및 조작 데이터 액세스 레이어
 """
 import database
+from repositories.opds_viewer_scope import book_scope
 
 class BookRepository:
     @staticmethod
@@ -61,7 +62,7 @@ class BookRepository:
         return dict(row) if row else None
 
     @staticmethod
-    def get_books_by_series(db_type, series_name, library_id=None, user_id=None):
+    def get_books_by_series(db_type, series_name, library_id=None, user_id=None, viewer=None):
         """동일 시리즈 내 전체 도서 목록 조회 (유저 읽기 진척도 포함)"""
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
@@ -70,12 +71,16 @@ class BookRepository:
             if library_id is not None:
                 where.append("b.library_id = ?")
                 params.append(library_id)
-        
+            scope = book_scope(cursor, viewer, '?')
+            if scope is None:
+                return []
+            params.extend(scope[1])
+
             sql = f"""
                 SELECT b.id, b.title, b.file_format, b.total_pages, b.cover_image, b.cover_updated_at, b.file_path, p.pages_read
                 FROM books b
                 LEFT JOIN user_progress p ON b.id = p.book_id AND p.user_id = ?
-                WHERE {' AND '.join(where)}
+                WHERE {' AND '.join(where)}{scope[0]}
             """
             cursor.execute(sql, (user_id, *params))
             rows = cursor.fetchall()
@@ -243,17 +248,23 @@ class BookRepository:
             conn.close()
 
     @staticmethod
-    def get_media_tags(db_type, library_id=None):
+    def get_media_tags(db_type, library_id=None, viewer=None):
         """특정 라이브러리 또는 전체 도서의 고유 태그 목록 조회"""
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
+            scope = book_scope(cursor, viewer, '?', alias='books')
+            if scope is None:
+                return []
             if library_id and library_id not in ('all', 'favorite', 'history', 'home'):
                 cursor.execute(
-                    "SELECT DISTINCT tags FROM books WHERE library_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND tags IS NOT NULL AND tags != ''",
-                    (library_id,)
+                    f"SELECT DISTINCT tags FROM books WHERE library_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND tags IS NOT NULL AND tags != ''{scope[0]}",
+                    (library_id, *scope[1])
                 )
             else:
-                cursor.execute("SELECT DISTINCT tags FROM books WHERE (is_deleted = 0 OR is_deleted IS NULL) AND tags IS NOT NULL AND tags != ''")
+                cursor.execute(
+                    f"SELECT DISTINCT tags FROM books WHERE (is_deleted = 0 OR is_deleted IS NULL) AND tags IS NOT NULL AND tags != ''{scope[0]}",
+                    tuple(scope[1])
+                )
             rows = cursor.fetchall()
         values = []
         for r in rows:
@@ -266,17 +277,23 @@ class BookRepository:
         return values
 
     @staticmethod
-    def get_media_genres(db_type, library_id=None):
+    def get_media_genres(db_type, library_id=None, viewer=None):
         """특정 라이브러리 또는 전체 도서의 고유 장르 목록 조회"""
         with database.connection(db_type) as conn:
             cursor = conn.cursor()
+            scope = book_scope(cursor, viewer, '?', alias='books')
+            if scope is None:
+                return []
             if library_id and library_id not in ('all', 'favorite', 'history', 'home'):
                 cursor.execute(
-                    "SELECT DISTINCT genre FROM books WHERE library_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND genre IS NOT NULL AND genre != ''",
-                    (library_id,)
+                    f"SELECT DISTINCT genre FROM books WHERE library_id = ? AND (is_deleted = 0 OR is_deleted IS NULL) AND genre IS NOT NULL AND genre != ''{scope[0]}",
+                    (library_id, *scope[1])
                 )
             else:
-                cursor.execute("SELECT DISTINCT genre FROM books WHERE (is_deleted = 0 OR is_deleted IS NULL) AND genre IS NOT NULL AND genre != ''")
+                cursor.execute(
+                    f"SELECT DISTINCT genre FROM books WHERE (is_deleted = 0 OR is_deleted IS NULL) AND genre IS NOT NULL AND genre != ''{scope[0]}",
+                    tuple(scope[1])
+                )
             rows = cursor.fetchall()
         values = []
         for r in rows:

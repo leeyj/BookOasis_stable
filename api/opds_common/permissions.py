@@ -48,6 +48,14 @@ def can_access_category(db_type, book_id, user_id, role):
     return BookRepository.get_book_file_info_with_permission(db_type, int(book_id), clause, params) is not None
 
 
+def can_see_book(db_type, book_id, user_id, role):
+    """Category rule for routes that return book info only (no content). Callers answer 404 when False.
+    build_library_permission_clause adds no limit without a user_id, so that case is refused here."""
+    if role == 'admin':
+        return True
+    return bool(user_id) and can_access_category(db_type, book_id, user_id, role)
+
+
 def refusal(db_type, book_id, user, need_download=True, check_category=True):
     """user: {'id', 'role', ...}. Returns (reason, message) when access is refused, else None.
     reason 'not_found' means the caller should answer 404 (book hidden by category permission)."""
